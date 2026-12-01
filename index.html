@@ -326,29 +326,63 @@
     <section class="panel" id="v-afinador" data-view="afinador" aria-label="Afinador" hidden>
       <div class="grid-2">
         <div class="card tuner">
-          <div class="card-head"><h2>Afinador</h2><p class="hint">Toca o canta una nota larga cerca del micrófono.</p></div>
-          <div class="tuner-face">
-            <svg viewBox="0 0 320 180" class="gauge" id="t-gauge" aria-hidden="true"></svg>
-            <p class="t-note" id="t-note">—</p>
-            <p class="t-state" id="t-state" aria-hidden="true"></p>
-            <p class="t-cents mono" id="t-cents"></p>
-            <p class="t-hz mono" id="t-hz"></p>
-            <p class="t-written" id="t-written"></p>
+          <div class="tuner-device idle" id="t-device">
+            <div class="dev-top">
+              <span class="dev-chip"><span class="dot" aria-hidden="true"></span><span id="t-dev-inst"></span></span>
+              <span class="dev-chip mono">La4 = <span id="t-cal-top"></span> Hz</span>
+            </div>
+
+            <div class="dev-main">
+              <span class="lamp flat" id="t-flat" aria-hidden="true">♭</span>
+              <div class="dev-note" aria-hidden="true">
+                <span class="n-letter" id="t-letter"></span><span class="n-side"><span class="n-acc" id="t-acc"></span><span class="n-oct" id="t-oct"></span></span>
+              </div>
+              <span class="lamp sharp" id="t-sharp" aria-hidden="true">♯</span>
+            </div>
+            <p class="dev-state" id="t-state">Micrófono apagado</p>
+            <p class="dev-written" id="t-written">&nbsp;</p>
+
+            <div class="meter-wrap" aria-hidden="true">
+              <span class="lamp-ok" id="t-ok"></span>
+              <div class="meter" id="t-meter"></div>
+              <span class="marker" id="t-marker" hidden></span>
+              <div class="meter-scale mono" id="t-scale"></div>
+            </div>
+            <div class="strobe" id="t-strobe" aria-hidden="true"></div>
+
+            <dl class="readouts">
+              <div><dt>Frecuencia</dt><dd class="mono" id="t-freq">—</dd></div>
+              <div><dt>Objetivo</dt><dd class="mono" id="t-goal">—</dd></div>
+              <div><dt>Desviación</dt><dd class="mono" id="t-dev">—</dd></div>
+            </dl>
+
+            <div class="trace-wrap">
+              <span class="trace-lbl">Estabilidad · últimos 6 s</span>
+              <canvas id="t-trace" aria-hidden="true"></canvas>
+            </div>
           </div>
-          <div class="btns tuner-btns">
+
+          <div class="tuner-controls">
             <button type="button" class="btn primary" id="t-mic" aria-pressed="false"></button>
+            <div class="level" id="t-level" role="img" aria-label="Nivel de entrada del micrófono"><span></span></div>
+            <div class="cal" role="group" aria-labelledby="lbl-cal">
+              <span class="eyebrow" id="lbl-cal">Calibración</span>
+              <button type="button" class="btn icon-btn" id="t-cal-down" aria-label="Bajar La4 un hercio">−</button>
+              <span class="cal-val mono"><span id="t-cal"></span> Hz</span>
+              <button type="button" class="btn icon-btn" id="t-cal-up" aria-label="Subir La4 un hercio">+</button>
+            </div>
           </div>
-          <p class="hint t-status" id="t-status"></p>
+          <p class="hint t-status" id="t-status" aria-live="polite"></p>
         </div>
         <aside class="card settings">
           <h3>Tu instrumento</h3>
           <label class="field" for="t-inst"><span>Instrumento</span><select id="t-inst"></select></label>
           <p class="hint" id="t-inst-note" style="margin-top:8px"></p>
           <fieldset style="margin-top:16px"><legend id="t-targets-label">Nota de afinación</legend>
-            <div class="chips" id="t-targets"></div>
+            <div class="chips targets" id="t-targets"></div>
             <p class="hint" style="margin-top:8px">Toca una nota para oírla como referencia; tócala otra vez para pararla.</p>
           </fieldset>
-          <div class="uses"><b>Diapasón: La4 = <span id="t-a4"></span>.</b> Cámbialo arriba si tu orquesta o banda afina a otra frecuencia. Verde es ±5 cents: un cent es la centésima parte de un semitono.</div>
+          <div class="uses"><b>Cómo leerlo.</b> El centro verde es ±5 cents (un cent es la centésima parte de un semitono). Si la luz de ♭ se enciende, la nota está baja; si se enciende la de ♯, está alta. Las franjas se mueven hacia la derecha si estás alto y hacia la izquierda si estás bajo, y se detienen cuando afinas.</div>
         </aside>
       </div>
     </section>

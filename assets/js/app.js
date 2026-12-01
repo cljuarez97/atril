@@ -41,7 +41,7 @@ const store = {
 const state = {
   clef: CLEF_ORDER.includes(store.get('clef')) ? store.get('clef') : 'sol2',
   naming: store.get('naming', 'es') === 'en' ? 'en' : 'es',
-  a4: [440,442,443,415,432].includes(store.get('a4')) ? store.get('a4') : 440,
+  a4: (v => Number.isInteger(v) && v >= 415 && v <= 466 ? v : 440)(store.get('a4')),
   volume: Math.min(1, Math.max(0, Number(store.get('volume', 0.8)) || 0.8)),
   key: { fifths: 0, minor: false },
   minorType: 'harmonic',
@@ -1151,28 +1151,43 @@ function initInstruments() {
 }
 
 /* ================= AFINADOR ================= */
-const tun = { stream: null, analyser: null, buf: null, raf: 0, last: 0, hist: [], shown: null, lostAt: 0, spoken: '', spokenAt: 0, drone: false };
-function tunerTargetText(midi) {
-  const tr = curTr();
-  const s = spell(midi, 0);
-  if (!transposes(tr) || !(tr.steps % 7 || tr.semis % 12)) return { concert: s, written: null };
-  const w = spell(midi - tr.semis, T.writtenFifths(0, tr));
-  return { concert: s, written: w };
+const SEG_CENTS = 2.5, SEGS = 20; // 41 segmentos de −50 a +50 cents
+const tun = {
+  stream: null, analyser: null, buf: null, raf: 0, last: 0, hist: [], lostAt: 0, spoken: '', spokenAt: 0, drone: false,
+  target: null, disp: 0, reading: null, trace: [], strobe: 0, lastFrame: 0, level: 0,
+};
+const tunerReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function setA4(v) {
+  state.a4 = Math.min(466, Math.max(415, Math.round(v)));
+  store.set('a4', state.a4);
+  const sel = $('#tuning');
+  if (![...sel.options].some(o => Number(o.value) === state.a4)) sel.add(new Option(`${state.a4} Hz · personalizado`, state.a4));
+  sel.value = String(state.a4);
+  $('#t-cal').textContent = state.a4;
+  renderExplorer(false); renderKey(); renderInstrument(false); renderTuner();
 }
-function renderGauge(cents) {
-  const g = $('#t-needle');
-  const c = cents == null ? 0 : Math.max(-50, Math.min(50, cents));
-  g.setAttribute('transform', `rotate(${c * 1.6} 160 168)`);
-  $('#t-gauge').classList.toggle('idle', cents == null);
+function tunerTargetText(midi) {
+  const tr = curTr(), s = spell(midi, 0);
+  if (!transposes(tr) || !(tr.steps % 7 || tr.semis % 12)) return { concert: s, written: null };
+  return { concert: s, written: spell(midi - tr.semis, T.writtenFifths(0, tr)) };
 }
 function renderTuner() {
-  const I = curInst();
-  $('#t-inst-note').textContent = transposes(curTr()) && (curTr().steps % 7 || curTr().semis % 12) ? `${I.name}: además de la nota real, verás la nota escrita para tu instrumento.` : `${I.name}: no transpone, la nota real y la escrita coinciden.`;
+  const I = curInst(), tr = curTr();
+  const transp = transposes(tr) && (tr.steps % 7 || tr.semis % 12);
+  $('#t-inst-note').textContent = transp
+    ? `${I.name}: verás la nota real y, debajo, la nota escrita para tu instrumento.`
+    : `${I.name}: no transpone; la nota real y la escrita coinciden.`;
+  $('#t-dev-inst').textContent = I.name;
   const targets = I.strings ? I.strings : I.tune ? [I.tune] : ['A4'];
-  $('#t-targets').innerHTML = targets.map(s => { const n = P(s); return `<button type="button" class="chip" data-m="${midiOfN(n)}" aria-pressed="false"><span>${noteHTML(n.d, n.alt)}</span></button>`; }).join('');
   $('#t-targets-label').textContent = I.strings ? 'Cuerdas al aire' : 'Nota de afinación';
+  $('#t-targets').innerHTML = targets.map(s => {
+    const n = P(s), m = midiOfN(n);
+    return `<button type="button" class="chip" data-m="${m}" aria-pressed="false"><span>${noteHTML(n.d, n.alt)}</span><small class="mono">${fmtHz(freqOf(m))}</small></button>`;
+  }).join('');
   $$('#t-targets .chip').forEach(b => b.addEventListener('click', () => droneToggle(Number(b.dataset.m), b)));
-  $('#t-a4').textContent = `${state.a4} Hz`;
+  $('#t-cal').textContent = state.a4;
+  $('#t-cal-top').textContent = state.a4;
 }
 function droneToggle(m, btn) {
   const was = tun.drone === m;
@@ -1199,57 +1214,136 @@ async function tunerStart() {
   tun.analyser = ctx.createAnalyser(); tun.analyser.fftSize = 4096;
   src.connect(tun.analyser);
   tun.buf = new Float32Array(tun.analyser.fftSize);
-  tun.hist = []; tun.shown = null;
-  $('#t-mic').innerHTML = ICON_STOP + 'Detener micrófono';
+  tun.hist = []; tun.trace = []; tun.reading = null;
+  $('#t-mic').innerHTML = ICON_STOP + 'Detener';
   $('#t-mic').setAttribute('aria-pressed', 'true');
-  status.textContent = 'Escuchando… toca o canta una nota larga.';
+  $('#t-device').classList.add('live');
+  status.textContent = 'Escuchando. Toca una nota larga y estable.';
+  tun.lastFrame = performance.now();
   tunerLoop();
 }
 function tunerStop() {
   cancelAnimationFrame(tun.raf);
   if (tun.stream) tun.stream.getTracks().forEach(t => t.stop());
-  tun.stream = null; tun.analyser = null;
+  tun.stream = null; tun.analyser = null; tun.reading = null; tun.level = 0;
   const b = $('#t-mic'); if (!b) return;
   b.innerHTML = ICON_MIC + 'Activar micrófono'; b.setAttribute('aria-pressed', 'false');
-  showReading(null);
-  $('#t-status').textContent = 'El afinador usa el micrófono solo en tu dispositivo: no se graba ni se envía nada.';
+  $('#t-device').classList.remove('live');
+  showReading(null); drawLevel(0); drawTrace();
+  $('#t-status').textContent = 'El sonido se analiza en tu dispositivo: no se graba ni se envía.';
 }
 function tunerLoop() {
   tun.raf = requestAnimationFrame(tunerLoop);
-  const now = performance.now();
-  if (now - tun.last < 60) return;
-  tun.last = now;
-  tun.analyser.getFloatTimeDomainData(tun.buf);
-  const r = T.detectPitch(tun.buf, ctx.sampleRate, { minRms: 0.008 });
-  if (r && r.clarity > .85) {
-    const prev = tun.hist[tun.hist.length - 1];
-    if (prev && Math.abs(1200 * Math.log2(r.freq / prev)) > 60) tun.hist = []; // cambio de nota: no mezclar
-    tun.hist.push(r.freq); if (tun.hist.length > 5) tun.hist.shift();
-    const f = [...tun.hist].sort((a, b) => a - b)[Math.floor(tun.hist.length / 2)];
-    tun.lostAt = now;
-    showReading(f);
-  } else if (now - tun.lostAt > 700) showReading(null);
+  const now = performance.now(), dt = Math.min(.1, (now - tun.lastFrame) / 1000);
+  tun.lastFrame = now;
+  if (now - tun.last >= 50) {
+    tun.last = now;
+    tun.analyser.getFloatTimeDomainData(tun.buf);
+    const r = T.detectPitch(tun.buf, ctx.sampleRate, { minRms: 0.008 });
+    let rms = 0; for (let i = 0; i < tun.buf.length; i += 4) rms += tun.buf[i] * tun.buf[i];
+    drawLevel(Math.sqrt(rms / (tun.buf.length / 4)));
+    if (r && r.clarity > .85) {
+      const prev = tun.hist[tun.hist.length - 1];
+      if (prev && Math.abs(1200 * Math.log2(r.freq / prev)) > 60) tun.hist = []; // cambió de nota: no mezclar
+      tun.hist.push(r.freq); if (tun.hist.length > 5) tun.hist.shift();
+      const f = [...tun.hist].sort((a, b) => a - b)[Math.floor(tun.hist.length / 2)];
+      tun.lostAt = now;
+      showReading(f);
+      tun.trace.push({ t: now, c: tun.reading.cents });
+    } else {
+      // Un fallo suelto (ataque, ruido) no corta la lectura; solo un silencio sostenido
+      if (now - tun.lostAt > 250) { tun.trace.push({ t: now, c: null }); $('#t-device').classList.add('hold'); }
+      if (now - tun.lostAt > 900) showReading(null);
+    }
+    tun.trace = tun.trace.filter(p => now - p.t < 6000);
+    drawTrace();
+  }
+  // aguja suave y estroboscopio
+  const goal = tun.reading ? Math.max(-50, Math.min(50, tun.reading.cents)) : 0;
+  tun.disp += (goal - tun.disp) * Math.min(1, dt * 14);
+  renderMeter(tun.reading ? tun.disp : null);
+  if (tun.reading && !tunerReduced()) {
+    tun.strobe = (tun.strobe + tun.reading.cents * dt * 2.4) % 40;
+    $('#t-strobe').style.backgroundPositionX = `${tun.strobe}px`;
+  }
+}
+function segClass(i, c) {
+  if (c == null) return '';
+  const lit = Math.round(c / SEG_CENTS);
+  const on = i === 0 ? Math.abs(c) <= 5 : (lit > 0 ? i > 0 && i <= lit : i < 0 && i >= lit);
+  if (!on) return '';
+  const a = Math.abs(i * SEG_CENTS);
+  return a <= 5 ? 'on ok' : a <= 20 ? 'on near' : 'on far';
+}
+function renderMeter(c) {
+  const segs = tun.segEls;
+  for (let k = 0; k < segs.length; k++) {
+    const cls = segClass(k - SEGS, c);
+    if (segs[k]._c !== cls) { segs[k].className = 'seg ' + cls; segs[k]._c = cls; }
+  }
+  const inTune = c != null && Math.abs(tun.reading.cents) <= 5;
+  $('#t-flat').classList.toggle('on', c != null && !inTune && tun.reading.cents < 0);
+  $('#t-sharp').classList.toggle('on', c != null && !inTune && tun.reading.cents > 0);
+  $('#t-ok').classList.toggle('on', inTune);
+  $('#t-marker').style.left = c == null ? '50%' : `${50 + c}%`;
+  $('#t-marker').hidden = c == null;
 }
 function showReading(f) {
-  const noteEl = $('#t-note'), wEl = $('#t-written'), cEl = $('#t-cents'), hzEl = $('#t-hz'), stEl = $('#t-state');
+  const dev = $('#t-device');
+  dev.classList.remove('hold');
   if (f == null) {
-    noteEl.textContent = '—'; wEl.textContent = ''; cEl.textContent = ''; hzEl.textContent = ''; stEl.textContent = ''; stEl.className = 't-state';
-    renderGauge(null); return;
+    tun.reading = null;
+    dev.classList.add('idle');
+    $('#t-letter').textContent = ''; $('#t-acc').textContent = ''; $('#t-oct').textContent = '';
+    $('#t-written').innerHTML = '&nbsp;';
+    $('#t-freq').textContent = '—'; $('#t-goal').textContent = '—'; $('#t-dev').textContent = '—';
+    $('#t-state').textContent = tun.stream ? 'Esperando sonido' : 'Micrófono apagado';
+    renderMeter(null); return;
   }
+  dev.classList.remove('idle');
   const { midi, cents } = T.freqToNote(f, state.a4);
+  tun.reading = { f, midi, cents };
   const { concert, written } = tunerTargetText(midi);
-  noteEl.innerHTML = noteHTML(concert.d, concert.alt);
-  wEl.innerHTML = written ? `Escrita para ${lowerFirst(curInst().name)}: <b>${noteHTML(written.d, written.alt)}</b>` : '';
-  const c = Math.round(cents);
-  cEl.textContent = `${c > 0 ? '+' : c < 0 ? '−' : '±'}${Math.abs(c)} cents`;
-  hzEl.textContent = `${fmtHz(f)} · objetivo ${fmtHz(freqOf(midi))}`;
+  $('#t-letter').textContent = NAMES[state.naming][mod(concert.d, 7)];
+  $('#t-acc').textContent = concert.alt ? ACC_SYM[concert.alt] : '';
+  $('#t-oct').textContent = octOf(concert.d);
+  $('#t-written').innerHTML = written ? `Escrita para ${lowerFirst(curInst().name)}: <b>${noteHTML(written.d, written.alt)}</b>` : '&nbsp;';
+  const c = Math.round(cents * 10) / 10;
+  $('#t-freq').textContent = fmtHz(f);
+  $('#t-goal').textContent = fmtHz(freqOf(midi));
+  $('#t-dev').textContent = `${c > 0 ? '+' : c < 0 ? '−' : '±'}${Math.abs(c).toLocaleString('es', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ¢`;
   const inTune = Math.abs(cents) <= 5;
-  const word = inTune ? 'Afinado' : cents < 0 ? (cents < -20 ? 'Bajo: sube la afinación' : 'Un poco bajo') : (cents > 20 ? 'Alto: baja la afinación' : 'Un poco alto');
-  stEl.textContent = word;
-  stEl.className = 't-state ' + (inTune ? 'ok' : Math.abs(cents) > 20 ? 'far' : 'near');
-  renderGauge(cents);
+  const word = inTune ? 'Afinado' : cents < 0 ? (cents < -20 ? 'Bajo · sube' : 'Un poco bajo') : (cents > 20 ? 'Alto · baja' : 'Un poco alto');
+  const st = $('#t-state'); st.textContent = word;
+  dev.dataset.state = inTune ? 'ok' : Math.abs(cents) > 20 ? 'far' : 'near';
   const now = performance.now(), key = noteName(concert.d, concert.alt) + word;
   if (key !== tun.spoken && now - tun.spokenAt > 1500) { tun.spoken = key; tun.spokenAt = now; announce(`${noteName(concert.d, concert.alt)}, ${word}`); }
+}
+function drawLevel(rms) {
+  tun.level = Math.max(rms, tun.level * .85);
+  const db = 20 * Math.log10(Math.max(tun.level, 1e-5));
+  $('#t-level').style.setProperty('--lvl', `${Math.max(0, Math.min(100, (db + 60) / 60 * 100))}%`);
+}
+function drawTrace() {
+  const cv = $('#t-trace'); if (!cv) return;
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (!w) return;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const css = getComputedStyle(cv), col = n => css.getPropertyValue(n).trim();
+  const y = c => h / 2 - Math.max(-50, Math.min(50, c)) / 50 * (h / 2 - 3);
+  g.fillStyle = col('--trace-band'); g.fillRect(0, y(5), w, y(-5) - y(5));
+  g.strokeStyle = col('--trace-grid'); g.lineWidth = 1;
+  [-25, 0, 25].forEach(c => { g.beginPath(); g.moveTo(0, Math.round(y(c)) + .5); g.lineTo(w, Math.round(y(c)) + .5); g.stroke(); });
+  const now = performance.now();
+  g.strokeStyle = col('--trace-line'); g.lineWidth = 2; g.lineJoin = 'round';
+  g.beginPath(); let pen = false;
+  for (const p of tun.trace) {
+    const x = w - (now - p.t) / 6000 * w;
+    if (p.c == null) { pen = false; continue; }
+    if (!pen) { g.moveTo(x, y(p.c)); pen = true; } else g.lineTo(x, y(p.c));
+  }
+  g.stroke();
 }
 function initTuner() {
   const sel = $('#t-inst');
@@ -1257,20 +1351,13 @@ function initTuner() {
   sel.value = ins.id;
   sel.addEventListener('change', () => selectInstrument(sel.value));
   $('#t-mic').addEventListener('click', () => tun.stream ? tunerStop() : tunerStart());
-  // Escala del medidor: −50 a +50 cents
-  const ticks = [];
-  for (let c = -50; c <= 50; c += 10) {
-    const a = (c * 1.6 - 90) * Math.PI / 180, r0 = c % 50 === 0 ? 118 : 124, r1 = 134;
-    ticks.push(`<line x1="${r2(160 + r0 * Math.cos(a))}" y1="${r2(168 + r0 * Math.sin(a))}" x2="${r2(160 + r1 * Math.cos(a))}" y2="${r2(168 + r1 * Math.sin(a))}"/>`);
-  }
-  const arc = (c0, c1, r) => { const a0 = (c0 * 1.6 - 90) * Math.PI / 180, a1 = (c1 * 1.6 - 90) * Math.PI / 180; return `M${r2(160 + r * Math.cos(a0))} ${r2(168 + r * Math.sin(a0))}A${r} ${r} 0 0 1 ${r2(160 + r * Math.cos(a1))} ${r2(168 + r * Math.sin(a1))}`; };
-  $('#t-gauge').innerHTML = `
-    <path class="g-track" d="${arc(-50, 50, 140)}"/>
-    <path class="g-ok" d="${arc(-5, 5, 140)}"/>
-    <g class="g-ticks">${ticks.join('')}</g>
-    <text class="g-lbl" x="${r2(160 + 104 * Math.cos((-80 - 90) * Math.PI / 180))}" y="${r2(168 + 104 * Math.sin((-80 - 90) * Math.PI / 180) + 4)}" text-anchor="middle">−50</text>
-        <text class="g-lbl" x="${r2(160 + 104 * Math.cos((80 - 90) * Math.PI / 180))}" y="${r2(168 + 104 * Math.sin((80 - 90) * Math.PI / 180) + 4)}" text-anchor="middle">+50</text>
-    <g id="t-needle"><line class="g-needle" x1="160" y1="168" x2="160" y2="40"/><circle class="g-hub" cx="160" cy="168" r="7"/></g>`;
+  $('#t-cal-down').addEventListener('click', () => setA4(state.a4 - 1));
+  $('#t-cal-up').addEventListener('click', () => setA4(state.a4 + 1));
+  const meter = $('#t-meter');
+  meter.innerHTML = Array.from({ length: SEGS * 2 + 1 }, (_, k) => `<i class="seg"${k === SEGS ? ' data-center' : ''}></i>`).join('');
+  tun.segEls = [...meter.children];
+  $('#t-scale').innerHTML = [-50, -25, -10, 0, 10, 25, 50].map(c => `<span style="left:${50 + c}%">${c > 0 ? '+' + c : c < 0 ? '−' + -c : '0'}</span>`).join('');
+  window.addEventListener('resize', drawTrace);
   tunerStop();
   renderTuner();
 }
@@ -1299,7 +1386,9 @@ function rerenderNames() {
 function initPrefs() {
   segInit($('#naming'), state.naming, v => { state.naming = v; store.set('naming', v); rerenderNames(); });
   const t = $('#tuning'); t.value = String(state.a4);
-  t.addEventListener('change', () => { state.a4 = Number(t.value); store.set('a4', state.a4); renderExplorer(false); renderKey(); renderInstrument(false); renderTuner(); playMidi(69, { dur: 1.4 }); announce(`La4 = ${state.a4} Hz`); });
+  if (![...t.options].some(o => Number(o.value) === state.a4)) t.add(new Option(`${state.a4} Hz · personalizado`, state.a4));
+  t.value = String(state.a4);
+  t.addEventListener('change', () => { setA4(Number(t.value)); playMidi(69, { dur: 1.4 }); announce(`La4 = ${state.a4} Hz`); });
   const v = $('#volume'); v.value = state.volume;
   v.addEventListener('input', () => { state.volume = Number(v.value); store.set('volume', state.volume); if (master) master.gain.setTargetAtTime(state.volume, ctx.currentTime, .02); });
 }
