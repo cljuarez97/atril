@@ -120,7 +120,161 @@ function upperOf(d, alt, steps, semis) {
   return { d: ud, alt: midiOf(d, alt) + semis - midiOf(ud, 0) };
 }
 
+/* ---------- Tempo ---------- */
+const TEMPO_MIN = 30, TEMPO_MAX = 240;
+// Indicaciones de tempo con su rango habitual en BPM (orientativo: varía según época y autor)
+const TEMPO_TERMS = [[0, 'Grave'], [40, 'Largo'], [60, 'Larghetto'], [66, 'Adagio'], [76, 'Andante'], [108, 'Moderato'], [120, 'Allegro'], [168, 'Presto'], [200, 'Prestissimo']];
+function tempoName(bpm) {
+  let name = TEMPO_TERMS[0][1];
+  for (const [min, n] of TEMPO_TERMS) if (bpm >= min) name = n;
+  return name;
+}
+const clampTempo = bpm => Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, Math.round(Number(bpm) || 100)));
+const beatSeconds = bpm => 60 / clampTempo(bpm);
+
+/* ---------- Instrumentos ---------- */
+// Notación compacta para los datos: "Bb3", "F#6", "C4" (índice científico)
+function parseNote(s) {
+  const m = /^([A-G])(bb|b|##|#)?(-?\d)$/.exec(s);
+  if (!m) throw new Error('Nota no válida: ' + s);
+  const alt = { bb: -2, b: -1, '#': 1, '##': 2 }[m[2]] || 0;
+  return { d: Number(m[3]) * 7 + 'CDEFGAB'.indexOf(m[1]), alt };
+}
+// steps/semis: cuánto suena respecto de lo escrito (negativo = más grave)
+const TRANSPOSITIONS = {
+  C:          { steps: 0,   semis: 0,   key: 'Do',  text: 'Suena como está escrito.' },
+  Bb:         { steps: -1,  semis: -2,  key: 'Si♭', text: 'Suena una 2ª mayor más grave de lo escrito.' },
+  Bb9:        { steps: -8,  semis: -14, key: 'Si♭', text: 'Suena una 9ª mayor más grave de lo escrito (una octava y un tono).' },
+  Eb6:        { steps: -5,  semis: -9,  key: 'Mi♭', text: 'Suena una 6ª mayor más grave de lo escrito.' },
+  Eb13:       { steps: -12, semis: -21, key: 'Mi♭', text: 'Suena una octava y una 6ª mayor más grave de lo escrito.' },
+  F5:         { steps: -4,  semis: -7,  key: 'Fa',  text: 'Suena una 5ª justa más grave de lo escrito.' },
+  oct_down:   { steps: -7,  semis: -12, key: 'Do',  text: 'Suena una octava más grave de lo escrito.' },
+  oct_up:     { steps: 7,   semis: 12,  key: 'Do',  text: 'Suena una octava más aguda de lo escrito.' },
+  two_oct_up: { steps: 14,  semis: 24,  key: 'Do',  text: 'Suena dos octavas más aguda de lo escrito.' },
+};
+const FAMILIES = ['Viento madera', 'Viento metal', 'Cuerda', 'Percusión', 'Teclado'];
+// range: rango real (lo que suena). notations: claves en que se escribe, con su transposición.
+const INSTRUMENTS = [
+  { id: 'flautin', name: 'Flautín', family: 'Viento madera', timbre: 'flute', range: ['D5', 'C8'], tune: 'A5',
+    notations: [{ clef: 'sol2', tr: 'oct_up' }], note: 'Se escribe una octava más grave de lo que suena para no llenar el pentagrama de líneas adicionales.' },
+  { id: 'flauta', name: 'Flauta', family: 'Viento madera', timbre: 'flute', range: ['C4', 'C7'], tune: 'A4',
+    notations: [{ clef: 'sol2', tr: 'C' }] },
+  { id: 'oboe', name: 'Oboe', family: 'Viento madera', timbre: 'oboe', range: ['Bb3', 'A6'], tune: 'A4',
+    notations: [{ clef: 'sol2', tr: 'C' }], note: 'En la orquesta da el La4 con el que afinan los demás.' },
+  { id: 'clarinete', name: 'Clarinete en Si♭', family: 'Viento madera', timbre: 'clarinet', range: ['D3', 'Bb6'], tune: 'Bb3',
+    notations: [{ clef: 'sol2', tr: 'Bb' }] },
+  { id: 'sax-alto', name: 'Saxofón alto en Mi♭', family: 'Viento madera', timbre: 'sax', range: ['Db3', 'A5'], tune: 'Bb3',
+    notations: [{ clef: 'sol2', tr: 'Eb6' }] },
+  { id: 'sax-tenor', name: 'Saxofón tenor en Si♭', family: 'Viento madera', timbre: 'sax', range: ['Ab2', 'E5'], tune: 'Bb2',
+    notations: [{ clef: 'sol2', tr: 'Bb9' }] },
+  { id: 'sax-baritono', name: 'Saxofón barítono en Mi♭', family: 'Viento madera', timbre: 'sax', range: ['C2', 'A4'], tune: 'Bb2',
+    notations: [{ clef: 'sol2', tr: 'Eb13' }] },
+  { id: 'trompeta', name: 'Trompeta en Si♭', family: 'Viento metal', timbre: 'trumpet', range: ['E3', 'Bb5'], tune: 'Bb3',
+    notations: [{ clef: 'sol2', tr: 'Bb' }] },
+  { id: 'corno', name: 'Corno francés en Fa', family: 'Viento metal', timbre: 'horn', range: ['B2', 'F5'], tune: 'Bb3',
+    notations: [{ clef: 'sol2', tr: 'F5' }] },
+  { id: 'trombon', name: 'Trombón tenor', family: 'Viento metal', timbre: 'trombone', range: ['E2', 'F5'], tune: 'Bb2',
+    notations: [{ clef: 'fa4', tr: 'C' }, { clef: 'do4', tr: 'C', label: 'registro agudo' }] },
+  { id: 'baritono', name: 'Barítono (bombardino)', family: 'Viento metal', timbre: 'euphonium', range: ['E2', 'Bb4'], tune: 'Bb2',
+    notations: [{ clef: 'fa4', tr: 'C', label: 'en Do' }, { clef: 'sol2', tr: 'Bb9', label: 'en Si♭, como en muchas bandas' }] },
+  { id: 'tuba', name: 'Tuba', family: 'Viento metal', timbre: 'tuba', range: ['D1', 'F4'], tune: 'Bb1',
+    notations: [{ clef: 'fa4', tr: 'C' }], note: 'Aunque el tubo esté en Si♭, Do o Mi♭, en la orquesta y en la mayoría de bandas se escribe en Do.' },
+  { id: 'violin', name: 'Violín', family: 'Cuerda', timbre: 'violin', range: ['G3', 'E7'], strings: ['G3', 'D4', 'A4', 'E5'],
+    notations: [{ clef: 'sol2', tr: 'C' }] },
+  { id: 'viola', name: 'Viola', family: 'Cuerda', timbre: 'viola', range: ['C3', 'E6'], strings: ['C3', 'G3', 'D4', 'A4'],
+    notations: [{ clef: 'do3', tr: 'C' }, { clef: 'sol2', tr: 'C', label: 'registro agudo' }] },
+  { id: 'violonchelo', name: 'Violonchelo', family: 'Cuerda', timbre: 'cello', range: ['C2', 'A5'], strings: ['C2', 'G2', 'D3', 'A3'],
+    notations: [{ clef: 'fa4', tr: 'C' }, { clef: 'do4', tr: 'C', label: 'registro medio' }, { clef: 'sol2', tr: 'C', label: 'registro agudo' }] },
+  { id: 'contrabajo', name: 'Contrabajo', family: 'Cuerda', timbre: 'cello', range: ['E1', 'G3'], strings: ['E1', 'A1', 'D2', 'G2'],
+    notations: [{ clef: 'fa4', tr: 'oct_down' }] },
+  { id: 'guitarra', name: 'Guitarra', family: 'Cuerda', timbre: 'guitar', range: ['E2', 'B5'], strings: ['E2', 'A2', 'D3', 'G3', 'B3', 'E4'],
+    notations: [{ clef: 'sol2', tr: 'oct_down' }], note: 'Rango de una guitarra de 19 trastes.' },
+  { id: 'bajo', name: 'Bajo eléctrico', family: 'Cuerda', timbre: 'bass', range: ['E1', 'Eb4'], strings: ['E1', 'A1', 'D2', 'G2'],
+    notations: [{ clef: 'fa4', tr: 'oct_down' }], note: 'Rango de un bajo de 4 cuerdas y 20 trastes.' },
+  { id: 'lira', name: 'Lira', family: 'Percusión', timbre: 'bells', range: ['A5', 'A7'],
+    notations: [{ clef: 'sol2', tr: 'two_oct_up' }], note: 'Es un glockenspiel portátil de las bandas de marcha; este rango es el de una lira de 25 láminas.' },
+  { id: 'marimba', name: 'Marimba', family: 'Percusión', timbre: 'marimba', range: ['A2', 'C7'],
+    notations: [{ clef: 'sol2', tr: 'C' }, { clef: 'fa4', tr: 'C' }], note: 'Rango de una marimba de concierto de 4⅓ octavas. La marimba es símbolo patrio de Guatemala.' },
+  { id: 'piano', name: 'Piano', family: 'Teclado', timbre: 'piano', range: ['A0', 'C8'],
+    notations: [{ clef: 'sol2', tr: 'C', label: 'mano derecha' }, { clef: 'fa4', tr: 'C', label: 'mano izquierda' }] },
+];
+const toSounding = (n, tr) => { const d = n.d + tr.steps; return { d, alt: midiOf(n.d, n.alt) + tr.semis - midiOf(d, 0) }; };
+const toWritten = (n, tr) => { const d = n.d - tr.steps; return { d, alt: midiOf(n.d, n.alt) - tr.semis - midiOf(d, 0) }; };
+// Armadura escrita para una tonalidad de concierto (ej. Si♭ mayor de concierto = Do mayor en trompeta en Si♭)
+function writtenFifths(concertFifths, tr) {
+  const s = mod(-tr.semis, 12), st = mod(-tr.steps, 7);
+  if (!s && !st) return concertFifths;
+  let shift = 0;
+  for (let f = -6; f <= 6; f++) if (mod(7 * f, 12) === s && mod(4 * f, 7) === st) { shift = f; break; }
+  let w = concertFifths + shift;
+  if (w > 6) w -= 12;
+  if (w < -6) w += 12;
+  return w;
+}
+
+/* ---------- Afinador ---------- */
+// Detección de altura con YIN (de Cheveigné y Kawahara, 2002) e interpolación parabólica.
+function detectPitch(buf, sampleRate, { threshold = 0.12, minFreq = 27, maxFreq = 4500, minRms = 0.01 } = {}) {
+  const n = buf.length;
+  let rms = 0;
+  for (let i = 0; i < n; i++) rms += buf[i] * buf[i];
+  rms = Math.sqrt(rms / n);
+  if (rms < minRms) return null;
+  const maxTau = Math.min(Math.floor(sampleRate / minFreq), Math.floor(n / 2) - 1);
+  const minTau = Math.max(2, Math.floor(sampleRate / maxFreq));
+  const W = n - maxTau - 1;
+  const cmnd = new Float32Array(maxTau + 2), diff = new Float32Array(maxTau + 2);
+  cmnd[0] = 1;
+  let running = 0;
+  for (let tau = 1; tau <= maxTau + 1; tau++) {
+    let s = 0;
+    for (let i = 0; i < W; i++) { const x = buf[i] - buf[i + tau]; s += x * x; }
+    running += s;
+    diff[tau] = s;
+    cmnd[tau] = running ? s * tau / running : 1;
+  }
+  let tau = -1;
+  for (let t = minTau; t <= maxTau; t++) {
+    if (cmnd[t] < threshold) {
+      while (t + 1 <= maxTau && cmnd[t + 1] < cmnd[t]) t++;
+      tau = t; break;
+    }
+  }
+  if (tau < 0) return null;
+  // La interpolación sobre la diferencia sin normalizar es más precisa en periodos cortos (notas agudas)
+  const s0 = diff[tau - 1], s1 = diff[tau], s2 = diff[tau + 1];
+  const den = s0 + s2 - 2 * s1;
+  let refined = den > 0 ? tau + (s0 - s2) / (2 * den) : tau;
+  // En periodos cortos la parábola no basta: se busca el mínimo con la señal interpolada (Catmull-Rom).
+  if (tau < 160) refined = refinePeriod(buf, W, Math.max(1, refined - 0.6), refined + 0.6);
+  return { freq: sampleRate / refined, clarity: 1 - cmnd[tau], rms };
+}
+function sampleAt(buf, x) {
+  const i = Math.floor(x), t = x - i;
+  const p0 = buf[i - 1] ?? buf[i], p1 = buf[i], p2 = buf[i + 1] ?? p1, p3 = buf[i + 2] ?? p2;
+  return p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+}
+function refinePeriod(buf, W, a, b) {
+  const d = tau => { let s = 0; for (let i = 1; i < W; i++) { const x = buf[i] - sampleAt(buf, i + tau); s += x * x; } return s; };
+  const g = (Math.sqrt(5) - 1) / 2;
+  let c = b - g * (b - a), e = a + g * (b - a), fc = d(c), fe = d(e);
+  for (let k = 0; k < 24; k++) {
+    if (fc < fe) { b = e; e = c; fe = fc; c = b - g * (b - a); fc = d(c); }
+    else { a = c; c = e; fc = fe; e = a + g * (b - a); fe = d(e); }
+  }
+  return (a + b) / 2;
+}
+// Nota más cercana y desviación en cents (100 cents = un semitono)
+function freqToNote(freq, a4 = 440) {
+  const exact = 69 + 12 * Math.log2(freq / a4);
+  const midi = Math.round(exact);
+  return { midi, cents: (exact - midi) * 100 };
+}
+
 return { mod, NAMES, STEP, ACC_SYM, ACC_WORD, SHARP_ORDER, FLAT_ORDER, CLEFS, CLEF_ORDER, P_MIN, P_MAX,
   midiOf, freqOf, octOf, sigAlts, sigPositions, keyTonic, posDesc, spell, PAT, buildScale,
-  IVS, BASIC, badSpelling, noteName, upperOf };
+  IVS, BASIC, badSpelling, noteName, upperOf,
+  TEMPO_MIN, TEMPO_MAX, TEMPO_TERMS, tempoName, clampTempo, beatSeconds,
+  parseNote, TRANSPOSITIONS, FAMILIES, INSTRUMENTS, toSounding, toWritten, writtenFifths,
+  detectPitch, freqToNote };
 });
