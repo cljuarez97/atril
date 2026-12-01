@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Atril · Lectura musical en las siete claves</title>
+<meta name="description" content="Aprende a leer música en las siete claves: pentagrama interactivo, piano de 88 teclas, círculo de quintas, práctica de lectura e intervalos con afinación exacta.">
+<meta name="theme-color" content="#2B45D4">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Atril · Lectura musical en las siete claves">
+<meta property="og:description" content="Pentagrama interactivo, piano de 88 teclas, tonalidades, lectura e intervalos con afinación exacta.">
+<meta property="og:url" content="https://cljuarez97.github.io/atril/">
+<meta property="og:image" content="https://cljuarez97.github.io/atril/assets/img/og.jpg">
+<link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=IBM+Plex+Mono:wght@500&family=Noto+Music&display=swap">
+<link rel="stylesheet" href="assets/css/styles.css">
+<script src="assets/js/theory.js" defer></script>
+<script src="assets/js/app.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="wrap top-in">
+      <div class="brand">
+        <div class="mark" aria-hidden="true"><svg viewBox="0 0 30 38" id="brand-mark"></svg></div>
+        <div>
+          <h1>Atril</h1>
+          <p>Lectura musical en las siete claves, con afinación exacta.</p>
+        </div>
+      </div>
+      <div class="prefs">
+        <div class="field"><span id="lbl-naming">Nombres</span>
+          <div class="seg" role="radiogroup" aria-labelledby="lbl-naming" id="naming">
+            <button type="button" role="radio" data-v="es">Do Re Mi</button>
+            <button type="button" role="radio" data-v="en">C D E</button>
+          </div>
+        </div>
+        <label class="field" for="tuning"><span>Diapasón (La4)</span>
+          <select id="tuning">
+            <option value="440">440 Hz · estándar ISO 16</option>
+            <option value="442">442 Hz · orquestas europeas</option>
+            <option value="443">443 Hz · Berlín, Viena</option>
+            <option value="415">415 Hz · barroco</option>
+            <option value="432">432 Hz</option>
+          </select>
+        </label>
+        <label class="field" for="volume"><span>Volumen</span><input type="range" id="volume" min="0" max="1" step="0.05"></label>
+      </div>
+    </div>
+    <nav class="wrap tabs" aria-label="Secciones">
+      <a class="tab" href="#explorar">Explorar</a>
+      <a class="tab" href="#tonalidades">Tonalidades</a>
+      <a class="tab" href="#lectura">Lectura</a>
+      <a class="tab" href="#intervalos">Intervalos</a>
+    </nav>
+  </header>
+
+  <div class="wrap clefbar" id="clefbar">
+    <span class="eyebrow" id="lbl-clef">Clave</span>
+    <div class="clefs" id="clefs" role="radiogroup" aria-labelledby="lbl-clef"></div>
+  </div>
+
+  <main class="wrap">
+    <!-- EXPLORAR -->
+    <section class="panel" id="v-explorar" data-view="explorar" aria-label="Explorar">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2 id="ex-title">Pentagrama</h2>
+            <p class="hint">Toca una línea o un espacio para escribir. Con teclado: ↑ ↓ para moverte, Intro para escribir, Retroceso para borrar.</p>
+          </div>
+          <div id="ex-staff" class="staff-wrap interactive" tabindex="0" role="application" aria-label="Pentagrama interactivo. Usa flechas arriba y abajo para elegir la altura e Intro para escribir la nota."></div>
+          <p id="ex-cursor" class="cursor-hint" aria-live="polite"></p>
+          <p id="ex-out" class="notice" hidden></p>
+          <div class="toolbar">
+            <div class="field"><span id="lbl-acc">Alteración al escribir</span>
+              <div class="seg" id="ex-acc" role="radiogroup" aria-labelledby="lbl-acc"></div>
+            </div>
+            <label class="field" for="ex-key"><span>Armadura</span><select id="ex-key"></select></label>
+          </div>
+          <div class="toolbar">
+            <div class="btns">
+              <button type="button" class="btn primary" id="ex-play"></button>
+              <button type="button" class="btn" id="ex-c4">Añadir Do central</button>
+              <button type="button" class="btn ghost" id="ex-undo">Quitar la última</button>
+              <button type="button" class="btn ghost" id="ex-clear">Borrar todo</button>
+            </div>
+          </div>
+        </div>
+        <aside class="card info" id="ex-info" aria-live="polite"></aside>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Piano</h2>
+          <p class="hint">88 teclas, de La0 a Do8. Las teclas sombreadas caben en la clave elegida (hasta tres líneas adicionales).</p>
+        </div>
+        <div class="piano-scroll" id="ex-piano"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>La misma nota en las siete claves</h2>
+          <p class="hint">Misma altura y misma frecuencia; solo cambia dónde se escribe. Toca una clave para cambiar a ella.</p>
+        </div>
+        <div class="clef-grid" id="ex-compare"></div>
+      </div>
+    </section>
+
+    <!-- TONALIDADES -->
+    <section class="panel" id="v-tonalidades" data-view="tonalidades" aria-label="Tonalidades" hidden>
+      <div class="grid-key">
+        <div class="card">
+          <div class="card-head"><h2>Círculo de quintas</h2></div>
+          <p class="hint" style="margin-bottom:10px">Fuera, las tonalidades mayores; dentro, sus relativas menores. Donde hay dos nombres, toca otra vez para pasar a la enarmónica.</p>
+          <div id="circle"></div>
+        </div>
+        <div class="card">
+          <div class="key-head">
+            <p class="eyebrow" id="k-eyebrow"></p>
+            <h2 id="k-title"></h2>
+            <p class="sigline" id="k-sig"></p>
+            <p id="k-rel"></p>
+          </div>
+          <div class="toolbar">
+            <div class="field"><span id="lbl-mode">Modo</span>
+              <div class="seg" id="k-mode" role="radiogroup" aria-labelledby="lbl-mode">
+                <button type="button" role="radio" data-v="major">Mayor</button>
+                <button type="button" role="radio" data-v="minor">Menor</button>
+              </div>
+            </div>
+            <div class="field" id="k-mtype-wrap"><span id="lbl-mtype">Escala menor</span>
+              <div class="seg" id="k-mtype" role="radiogroup" aria-labelledby="lbl-mtype">
+                <button type="button" role="radio" data-v="natural">Natural</button>
+                <button type="button" role="radio" data-v="harmonic">Armónica</button>
+                <button type="button" role="radio" data-v="melodic">Melódica</button>
+              </div>
+            </div>
+          </div>
+          <div id="k-staff" class="staff-wrap" style="margin-top:14px"></div>
+          <p id="k-note" class="hint" style="margin-top:6px"></p>
+          <div class="toolbar">
+            <div class="btns">
+              <button type="button" class="btn primary" id="k-play"></button>
+              <button type="button" class="btn" id="k-cad">Cadencia I – IV – V7 – I</button>
+              <button type="button" class="btn ghost" id="k-tonic">Acorde de tónica</button>
+            </div>
+          </div>
+          <div class="table-wrap"><table class="deg" id="k-deg"></table></div>
+        </div>
+      </div>
+      <div class="card tips">
+        <div>
+          <h3>Orden de los sostenidos</h3>
+          <div class="order" id="ord-sharps"></div>
+          <p>Cada nueva tonalidad con sostenidos está una quinta justa por encima. La tónica mayor queda medio tono por encima del último sostenido.</p>
+        </div>
+        <div>
+          <h3>Orden de los bemoles</h3>
+          <div class="order" id="ord-flats"></div>
+          <p>Es el orden de los sostenidos al revés. La tónica mayor es el penúltimo bemol; Fa mayor, con un solo bemol, se memoriza aparte.</p>
+        </div>
+        <div>
+          <h3>Relativa menor</h3>
+          <p>Comparte armadura con su mayor y empieza en el VI grado, una tercera menor por debajo. La armónica sube el VII grado para tener sensible; la melódica sube VI y VII al subir y vuelve a la natural al bajar.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- LECTURA -->
+    <section class="panel" id="v-lectura" data-view="lectura" aria-label="Lectura" hidden>
+      <div class="grid-2">
+        <div class="card">
+          <div class="quiz-top">
+            <h2>¿Qué nota es?</h2>
+            <div class="btns"><span class="pill" id="q-clefname"></span><span class="pill streak" id="q-streak"></span></div>
+          </div>
+          <div id="q-staff" class="staff-wrap quiz-staff"></div>
+          <p id="q-feedback" class="feedback" aria-live="assertive"></p>
+          <div class="altrow" id="q-altrow" hidden>
+            <span class="eyebrow" id="lbl-qalt">Alteración</span>
+            <div class="seg" id="q-alt" role="radiogroup" aria-labelledby="lbl-qalt"></div>
+          </div>
+          <div class="answers" id="q-answers"></div>
+          <div class="toolbar">
+            <div class="btns">
+              <button type="button" class="btn" id="q-listen">Escuchar la nota</button>
+              <button type="button" class="btn ghost" id="q-next">Otra nota</button>
+            </div>
+            <p class="hint">Atajos: teclas 1 a 7 para Do…Si; con alteraciones, <kbd>-</kbd> bemol, <kbd>=</kbd> sostenido.</p>
+          </div>
+        </div>
+        <aside class="card settings">
+          <h3>Práctica</h3>
+          <fieldset><legend>Claves</legend><div class="chips" id="q-clefs"></div></fieldset>
+          <fieldset><legend>Rango</legend>
+            <div class="seg" id="q-range" role="radiogroup" aria-label="Rango">
+              <button type="button" role="radio" data-v="staff">Solo pentagrama</button>
+              <button type="button" role="radio" data-v="ledger">Con líneas adicionales</button>
+            </div>
+          </fieldset>
+          <label class="check"><input type="checkbox" id="q-acc"> Incluir sostenidos y bemoles</label>
+          <label class="check"><input type="checkbox" id="q-sound"> Tocar la nota al responder</label>
+          <div class="stats">
+            <div class="stat"><b id="s-ok">0</b><span>aciertos</span></div>
+            <div class="stat"><b id="s-pct">–</b><span>precisión</span></div>
+            <div class="stat"><b id="s-streak">0</b><span>racha actual</span></div>
+            <div class="stat"><b id="s-best">0</b><span>mejor racha</span></div>
+          </div>
+          <div class="dots" id="s-dots" aria-label="Últimas respuestas"></div>
+          <button type="button" class="btn ghost" id="s-reset" style="margin-top:12px">Reiniciar marcador</button>
+        </aside>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Responde también con el piano</h2><p class="hint">Vale cualquier octava. Si tocas la octava exacta, te lo decimos.</p></div>
+        <div class="piano-scroll" id="q-piano"></div>
+      </div>
+    </section>
+
+    <!-- INTERVALOS -->
+    <section class="panel" id="v-intervalos" data-view="intervalos" aria-label="Intervalos" hidden>
+      <div class="grid-2">
+        <div class="card">
+          <div class="quiz-top">
+            <h2>¿Qué intervalo es?</h2>
+            <div class="btns"><span class="pill" id="i-score"></span><span class="pill streak" id="i-streak"></span></div>
+          </div>
+          <div id="i-staff" class="staff-wrap quiz-staff"></div>
+          <p id="i-feedback" class="feedback" aria-live="assertive"></p>
+          <div class="answers ivans" id="i-answers"></div>
+          <div class="toolbar">
+            <div class="btns">
+              <button type="button" class="btn primary" id="i-listen"></button>
+              <button type="button" class="btn ghost" id="i-next">Otro intervalo</button>
+            </div>
+          </div>
+        </div>
+        <aside class="card settings">
+          <h3>Práctica</h3>
+          <fieldset><legend>Cómo suena</legend>
+            <div class="seg" id="i-mode" role="radiogroup" aria-label="Cómo suena">
+              <button type="button" role="radio" data-v="melodic">Melódico</button>
+              <button type="button" role="radio" data-v="harmonic">Armónico</button>
+            </div>
+          </fieldset>
+          <fieldset><legend>Nivel</legend>
+            <div class="seg" id="i-level" role="radiogroup" aria-label="Nivel">
+              <button type="button" role="radio" data-v="basic">Básico</button>
+              <button type="button" role="radio" data-v="all">Todos</button>
+            </div>
+          </fieldset>
+          <label class="check"><input type="checkbox" id="i-ear"> Solo de oído (ocultar las notas)</label>
+          <p class="hint" style="margin-top:12px">Básico: 2ª mayor, 3ª menor y mayor, 4ª y 5ª justas, 8ª. «Todos» añade los doce intervalos y notas alteradas.</p>
+          <div class="uses" id="i-help"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Afinación en temperamento igual: <b>f = La4 × 2<sup>(n − 69)/12</sup></b>. Octavas en índice científico: Do4 es el Do central. Cada nota suena en su altura real, sin importar la clave.</p>
+  </footer>
+</div>
+<p class="sr" id="sr-live" aria-live="polite"></p>
+</body>
+</html>
