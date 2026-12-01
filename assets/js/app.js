@@ -46,11 +46,38 @@ const state = {
   key: { fifths: 0, minor: false },
   minorType: 'harmonic',
   view: 'explorar',
+  tempo: T.clampTempo(store.get('tempo', 96)),
+  meter: [2, 3, 4, 6].includes(store.get('meter')) ? store.get('meter') : 4,
 };
 
 /* ---------- Audio ---------- */
-let ctx = null, master = null, wave = null;
+let ctx = null, master = null, noiseBuf = null;
 const voices = new Set();
+const waves = {};
+const SAW = Array.from({ length: 16 }, (_, i) => 1 / (i + 1));
+// h: amplitudes de los armónicos 1..n, todos múltiplos exactos de la fundamental: el timbre cambia, la altura no.
+// env 'perc': ataque y caída libre; 'sus': ataque y sostenido hasta soltar. f0→f1: brillo del filtro (× frecuencia) en fT segundos.
+// partials: [razón, amplitud, caída] para láminas (lira, marimba); la fundamental sigue siendo la nota exacta.
+const TIMBRES = {
+  piano:     { h: [1, .55, .32, .2, .13, .08, .05, .03], env: 'perc', att: .006, f0: 10, f1: 3, fT: .9 },
+  guitar:    { h: [1, .75, .55, .42, .3, .22, .15, .1, .07, .05], env: 'perc', att: .004, tau: .55, f0: 14, f1: 2, fT: .5, gain: .9 },
+  bass:      { h: [1, .6, .32, .16, .08, .04], env: 'perc', att: .006, tau: .8, f0: 8, f1: 2.5, fT: .6, gain: 1.1 },
+  bells:     { h: [1], env: 'perc', att: .002, tau: 1.6, f0: 20, f1: 20, fT: 1, gain: .6, partials: [[2.76, .4, .35], [5.4, .25, .18], [8.93, .12, .09]] },
+  marimba:   { h: [1, .04], env: 'perc', att: .003, tau: .4, f0: 20, f1: 20, fT: 1, gain: 1, partials: [[4, .3, .08], [10, .06, .03]] },
+  flute:     { h: [1, .32, .1, .04, .02], env: 'sus', att: .06, sus: .85, f0: 6, f1: 6, fT: .1, noise: .05, gain: .9 },
+  oboe:      { h: [.55, 1, .85, .6, .45, .32, .22, .15, .1, .07], env: 'sus', att: .035, sus: .8, f0: 8, f1: 8, fT: .1, gain: .7 },
+  clarinet:  { h: [1, .02, .5, .02, .3, .02, .18, .02, .1, .02, .06], env: 'sus', att: .04, sus: .85, f0: 9, f1: 9, fT: .1, gain: .8 },
+  sax:       { h: [1, .85, .7, .55, .42, .32, .24, .18, .13, .09, .06], env: 'sus', att: .035, sus: .8, f0: 3, f1: 9, fT: .07, gain: .65 },
+  trumpet:   { h: [1, .9, .8, .7, .6, .5, .42, .34, .27, .21, .16, .12], env: 'sus', att: .03, sus: .8, f0: 2, f1: 10, fT: .06, gain: .55 },
+  horn:      { h: [1, .6, .36, .2, .11, .06, .03], env: 'sus', att: .06, sus: .85, f0: 1.5, f1: 4.5, fT: .1, gain: .9 },
+  trombone:  { h: [1, .85, .7, .55, .42, .32, .24, .17, .12, .08], env: 'sus', att: .045, sus: .8, f0: 1.5, f1: 7, fT: .08, gain: .65 },
+  euphonium: { h: [1, .62, .36, .2, .1, .05, .03], env: 'sus', att: .05, sus: .85, f0: 1.5, f1: 4.5, fT: .1, gain: .9 },
+  tuba:      { h: [1, .7, .45, .26, .13, .07, .04], env: 'sus', att: .06, sus: .85, f0: 1.5, f1: 4, fT: .12, gain: 1.1 },
+  violin:    { h: SAW, env: 'sus', att: .08, sus: .85, f0: 7, f1: 7, fT: .1, gain: .55 },
+  viola:     { h: SAW, env: 'sus', att: .09, sus: .85, f0: 5, f1: 5, fT: .1, gain: .6 },
+  cello:     { h: SAW, env: 'sus', att: .1, sus: .85, f0: 5, f1: 5, fT: .1, gain: .7 },
+  pure:      { h: [1, .15, .05], env: 'sus', att: .05, sus: .9, f0: 8, f1: 8, fT: .1, gain: .8 },
+};
 function audio() {
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -59,31 +86,70 @@ function audio() {
     comp.threshold.value = -14; comp.ratio.value = 4;
     master = ctx.createGain(); master.gain.value = state.volume;
     master.connect(comp); comp.connect(ctx.destination);
-    // Parciales armónicos exactos: el timbre cambia, la altura no.
-    const amps = [0, 1, .55, .32, .2, .13, .08, .05, .03];
-    wave = ctx.createPeriodicWave(new Float32Array(amps.length), new Float32Array(amps));
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const ch = noiseBuf.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
   }
   if (ctx.state === 'suspended') ctx.resume();
   return ctx;
 }
-function playMidi(m, { when = 0, dur = 1.1, vel = .75 } = {}) {
-  const c = audio(), t = c.currentTime + .03 + when, fr = freqOf(m);
-  const o = c.createOscillator(); o.setPeriodicWave(wave); o.frequency.setValueAtTime(fr, t);
-  const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = .4;
-  lp.frequency.setValueAtTime(Math.min(fr * 10, 14000), t);
-  lp.frequency.exponentialRampToValueAtTime(Math.min(Math.max(fr * 3, 900), 9000), t + .9);
-  const g = c.createGain();
+function waveFor(name) {
+  if (!waves[name]) {
+    const amps = [0, ...TIMBRES[name].h];
+    waves[name] = ctx.createPeriodicWave(new Float32Array(amps.length), new Float32Array(amps));
+  }
+  return waves[name];
+}
+function track(node, until) {
+  voices.add(node);
+  setTimeout(() => { try { node.disconnect(); } catch {} voices.delete(node); }, (until - ctx.currentTime) * 1000 + 300);
+}
+function playMidi(m, { when = 0, dur = 1.1, vel = .75, timbre = 'piano' } = {}) {
+  const name = TIMBRES[timbre] ? timbre : 'piano';
+  const c = audio(), tb = TIMBRES[name], t = c.currentTime + .03 + when, fr = freqOf(m);
+  const cap = f => Math.min(Math.max(f, 200), 16000);
+  const o = c.createOscillator(); o.setPeriodicWave(waveFor(name)); o.frequency.setValueAtTime(fr, t);
+  const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = .5;
+  lp.frequency.setValueAtTime(cap(fr * tb.f0), t);
+  lp.frequency.exponentialRampToValueAtTime(cap(fr * tb.f1), t + tb.fT);
+  const env = c.createGain();
   const boost = 1 + Math.max(0, Math.min(.9, (64 - m) / 36));
-  const peak = vel * .3 * boost;
-  const tau = (.9 + (108 - m) / 88 * 1.6) / 3;
-  g.gain.setValueAtTime(.0001, t);
-  g.gain.exponentialRampToValueAtTime(peak, t + .006);
-  g.gain.setTargetAtTime(peak * .12, t + .006, tau);
-  g.gain.setTargetAtTime(.0001, t + dur, .08);
-  o.connect(lp).connect(g).connect(master);
-  o.start(t); o.stop(t + dur + .6);
-  voices.add(g);
-  o.onended = () => { g.disconnect(); voices.delete(g); };
+  const peak = vel * .3 * boost * (tb.gain || 1);
+  const g = env.gain;
+  g.setValueAtTime(.0001, t);
+  g.exponentialRampToValueAtTime(peak, t + tb.att);
+  let end;
+  if (tb.env === 'perc') {
+    const tau = tb.tau ? Math.max(.08, tb.tau * (1 + (72 - m) / 60)) : (.9 + (108 - m) / 88 * 1.6) / 3; // los graves duran más
+    g.setTargetAtTime(name === 'piano' ? peak * .12 : .0001, t + tb.att, tau);
+    g.setTargetAtTime(.0001, t + dur, .08);
+    end = t + dur + .6;
+  } else {
+    g.setTargetAtTime(peak * tb.sus, t + tb.att, .08);
+    g.setTargetAtTime(.0001, t + dur, .06);
+    end = t + dur + .5;
+  }
+  o.connect(lp).connect(env).connect(master);
+  o.start(t); o.stop(end); track(env, end);
+  for (const [r, a, tau] of tb.partials || []) {
+    if (fr * r > 16000) continue;
+    const po = c.createOscillator(), pg = c.createGain();
+    po.frequency.setValueAtTime(fr * r, t);
+    pg.gain.setValueAtTime(.0001, t);
+    pg.gain.exponentialRampToValueAtTime(peak * a, t + .002);
+    pg.gain.setTargetAtTime(.0001, t + .002, tau);
+    po.connect(pg).connect(master); po.start(t); po.stop(end); track(pg, end);
+  }
+  if (tb.noise) { // soplo de la flauta
+    const ns = c.createBufferSource(), bp = c.createBiquadFilter(), ng = c.createGain();
+    ns.buffer = noiseBuf; ns.loop = true;
+    bp.type = 'bandpass'; bp.frequency.value = cap(fr * 2); bp.Q.value = 1.2;
+    ng.gain.setValueAtTime(.0001, t);
+    ng.gain.exponentialRampToValueAtTime(peak * tb.noise * 4, t + .03);
+    ng.gain.setTargetAtTime(peak * tb.noise, t + .05, .1);
+    ng.gain.setTargetAtTime(.0001, t + dur, .05);
+    ns.connect(bp).connect(ng).connect(master); ns.start(t); ns.stop(end); track(ng, end);
+  }
 }
 let seqTimers = [];
 function stopAll() {
@@ -93,12 +159,43 @@ function stopAll() {
 function playSeq(events, onStep, onEnd) {
   stopAll(); audio();
   events.forEach((ev, i) => {
-    ev.midis.forEach(m => playMidi(m, { when: ev.at, dur: ev.dur, vel: ev.vel || .75 }));
+    ev.midis.forEach(m => playMidi(m, { when: ev.at, dur: ev.dur, vel: ev.vel || .75, timbre: ev.timbre }));
     if (onStep) seqTimers.push(setTimeout(() => onStep(i), ev.at * 1000 + 30));
   });
   const end = Math.max(...events.map(e => e.at + e.dur));
   seqTimers.push(setTimeout(() => onEnd && onEnd(), end * 1000 + 60));
 }
+// Duración de un pulso con el tempo elegido
+const beat = () => T.beatSeconds(state.tempo);
+
+/* ---------- Metrónomo ---------- */
+const metro = { on: false, count: 0, next: 0, timer: null };
+function metroClick(time, accent) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = accent ? 1760 : 1320;
+  g.gain.setValueAtTime(.0001, time);
+  g.gain.exponentialRampToValueAtTime(accent ? .5 : .32, time + .002);
+  g.gain.exponentialRampToValueAtTime(.0001, time + .05);
+  o.connect(g).connect(master); o.start(time); o.stop(time + .06);
+}
+function metroSchedule() {
+  while (metro.next < ctx.currentTime + .12) {
+    const n = metro.count % state.meter, at = metro.next;
+    metroClick(at, n === 0);
+    setTimeout(() => showBeat(n), Math.max(0, (at - ctx.currentTime) * 1000));
+    metro.next += beat(); metro.count++;
+  }
+}
+function metroToggle(on = !metro.on) {
+  metro.on = on;
+  clearInterval(metro.timer);
+  if (on) { audio(); metro.count = 0; metro.next = ctx.currentTime + .06; metroSchedule(); metro.timer = setInterval(metroSchedule, 25); }
+  else showBeat(-1);
+  const b = $('#metro');
+  b.setAttribute('aria-pressed', String(on));
+  b.innerHTML = (on ? ICON_STOP : ICON_METRO) + (on ? 'Detener' : 'Metrónomo');
+}
+function showBeat(n) { $$('#beats i').forEach((el, i) => el.classList.toggle('on', i === n)); }
 
 /* ---------- Grabado del pentagrama ---------- */
 const S = 10, H = S / 2, PAD = 4, TOP_P = 16, BOT_P = -9;
@@ -240,6 +337,8 @@ function clefMidiRange(ck) {
 /* ---------- Iconos ---------- */
 const ICON_PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z" fill="currentColor"/></svg>';
 const ICON_STOP = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>';
+const ICON_METRO = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1.5h4l3 13H3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 11 11.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+const ICON_MIC = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5" fill="currentColor"/><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 function setPlayBtn(btn, playing, label) { btn.innerHTML = (playing ? ICON_STOP + 'Detener' : ICON_PLAY + label); btn.dataset.playing = playing ? '1' : ''; }
 
 /* ---------- Controles comunes ---------- */
@@ -429,7 +528,7 @@ function initExplorer() {
     if (playBtn.dataset.playing) { stopAll(); ex.playing = -1; setPlayBtn(playBtn, false, 'Escuchar la frase'); renderExplorerStaff(); return; }
     if (!ex.phrase.length) return;
     setPlayBtn(playBtn, true);
-    playSeq(ex.phrase.map((n, i) => ({ midis: [midiOf(n.d, n.alt)], at: i * .55, dur: .6 })),
+    playSeq(ex.phrase.map((n, i) => ({ midis: [midiOf(n.d, n.alt)], at: i * beat(), dur: beat() * 1.05 })),
       i => { ex.playing = i; exPiano.flash(midiOf(ex.phrase[i].d, ex.phrase[i].alt)); renderExplorerStaff(); },
       () => { ex.playing = -1; setPlayBtn(playBtn, false, 'Escuchar la frase'); renderExplorerStaff(); });
   });
@@ -572,15 +671,15 @@ function initKeys() {
     const down = buildScale(state.clef, fifths, minor, downPat).slice(0, 7).reverse();
     const seq = [...up.map((n, i) => ({ n, idx: i })), ...down.map((n, k) => ({ n, idx: 6 - k }))];
     setPlayBtn(playBtn, true);
-    playSeq(seq.map((s, i) => ({ midis: [midiOf(s.n.d, s.n.alt)], at: i * .42, dur: i === seq.length - 1 ? 1.2 : .5 })),
+    playSeq(seq.map((s, i) => ({ midis: [midiOf(s.n.d, s.n.alt)], at: i * beat(), dur: i === seq.length - 1 ? beat() * 2 : beat() * .95 })),
       i => { kPlayingIdx = seq[i].idx; renderKey(); },
       () => { kPlayingIdx = -1; setPlayBtn(playBtn, false, 'Escuchar la escala'); renderKey(); });
   });
   $('#k-cad').addEventListener('click', () => {
     const ch = cadenceMidis();
-    playSeq(ch.map((c, i) => ({ midis: c, at: i * .95, dur: i === 3 ? 1.8 : .9, vel: .5 })));
+    playSeq(ch.map((c, i) => ({ midis: c, at: i * beat() * 2, dur: i === 3 ? beat() * 4 : beat() * 1.9, vel: .5 })));
   });
-  $('#k-tonic').addEventListener('click', () => { playSeq([{ midis: cadenceMidis()[0], at: 0, dur: 1.6, vel: .5 }]); });
+  $('#k-tonic').addEventListener('click', () => { playSeq([{ midis: cadenceMidis()[0], at: 0, dur: Math.max(1.2, beat() * 3), vel: .5 }]); });
 }
 function renderOrders() {
   $('#ord-sharps').innerHTML = SHARP_ORDER.map(L => `<span>${pcName(L, 1).replace('♯', '<span class="musi">♯</span>')}</span>`).join('');
@@ -756,8 +855,8 @@ function newIntervalCore() {
 }
 function playInterval() {
   const v = iv.cur; if (!v) return;
-  if (iv.mode === 'melodic') playSeq([{ midis: [v.lm], at: 0, dur: .8 }, { midis: [v.um], at: .8, dur: 1.1 }]);
-  else playSeq([{ midis: [v.lm, v.um], at: 0, dur: 1.6, vel: .6 }]);
+  if (iv.mode === 'melodic') playSeq([{ midis: [v.lm], at: 0, dur: beat() }, { midis: [v.um], at: beat(), dur: beat() * 1.5 }]);
+  else playSeq([{ midis: [v.lm, v.um], at: 0, dur: Math.max(1.2, beat() * 2), vel: .6 }]);
 }
 function answerInterval(id, btn) {
   if (iv.locked) return;
@@ -786,15 +885,407 @@ function initIntervals() {
   newIntervalCore();
 }
 
+/* ================= TEMPO ================= */
+function renderTempo() {
+  $('#tempo').value = state.tempo;
+  $('#tempo-num').value = state.tempo;
+  $('#tempo-name').textContent = T.tempoName(state.tempo);
+  $('#beats').innerHTML = Array.from({ length: state.meter }, () => '<i></i>').join('');
+}
+function setTempo(v) {
+  state.tempo = T.clampTempo(v); store.set('tempo', state.tempo); renderTempo();
+}
+function initTempo() {
+  const range = $('#tempo'), num = $('#tempo-num');
+  range.min = num.min = T.TEMPO_MIN; range.max = num.max = T.TEMPO_MAX;
+  range.addEventListener('input', () => setTempo(range.value));
+  num.addEventListener('change', () => setTempo(num.value));
+  $('#tempo-down').addEventListener('click', () => setTempo(state.tempo - 4));
+  $('#tempo-up').addEventListener('click', () => setTempo(state.tempo + 4));
+  const meter = $('#meter'); meter.value = state.meter;
+  meter.addEventListener('change', () => { state.meter = Number(meter.value); store.set('meter', state.meter); renderTempo(); if (metro.on) metroToggle(true); });
+  $('#metro').addEventListener('click', () => metroToggle());
+  // Marcar el tempo con toques: promedio de los últimos intervalos
+  let taps = [];
+  $('#tap').addEventListener('click', () => {
+    const now = performance.now();
+    taps = taps.filter(t => now - t < 2500); taps.push(now);
+    if (taps.length >= 2) {
+      const gaps = taps.slice(1).map((t, i) => t - taps[i]);
+      setTempo(60000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length));
+      announce(`${state.tempo} pulsos por minuto, ${T.tempoName(state.tempo)}`);
+    }
+  });
+  metroToggle(false);
+  renderTempo();
+}
+
+/* ================= INSTRUMENTOS ================= */
+const P = T.parseNote;
+const lowerFirst = s => s.charAt(0).toLowerCase() + s.slice(1);
+const midiOfN = n => midiOf(n.d, n.alt);
+const ins = { id: store.get('inst', 'trompeta'), nota: 0, concert: -2, phrase: [], cursor: null, playing: -1, sel: null };
+if (!T.INSTRUMENTS.some(i => i.id === ins.id)) ins.id = 'trompeta';
+let inPiano;
+const IN_W = 640, IN_MAX = 8;
+const curInst = () => T.INSTRUMENTS.find(i => i.id === ins.id);
+const curNotation = () => { const I = curInst(); return I.notations[Math.min(ins.nota, I.notations.length - 1)]; };
+const curTr = () => T.TRANSPOSITIONS[curNotation().tr];
+const instRangeMidi = (I = curInst()) => I.range.map(s => midiOfN(P(s)));
+const writtenKey = () => T.writtenFifths(ins.concert, curTr());
+const inRange = midi => { const [lo, hi] = instRangeMidi(); return midi >= lo && midi <= hi; };
+const transposes = tr => tr.steps || tr.semis;
+function soundingOf(w) { return T.toSounding(w, curTr()); }
+function clefLabel(n) { return CLEFS[n.clef].full + (n.label ? ` (${n.label})` : ''); }
+
+function renderInstPicker() {
+  $('#in-pick').innerHTML = T.FAMILIES.map(f => `
+    <div class="fam"><h3 class="eyebrow">${f}</h3><div class="chips">${
+      T.INSTRUMENTS.filter(i => i.family === f).map(i => `<button type="button" class="chip inst" data-id="${i.id}" aria-pressed="${i.id === ins.id}">${i.name}</button>`).join('')
+    }</div></div>`).join('');
+  $$('#in-pick .inst').forEach(b => b.addEventListener('click', () => selectInstrument(b.dataset.id)));
+}
+function selectInstrument(id) {
+  if (!T.INSTRUMENTS.some(i => i.id === id)) return;
+  ins.id = id; ins.nota = 0; ins.phrase = []; ins.sel = null; store.set('inst', id);
+  stopAll();
+  $$('#in-pick .inst').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
+  $('#t-inst').value = id;
+  renderInstrument(true); renderTuner();
+  playSampleNote();
+}
+function playSampleNote() {
+  const I = curInst(), m = I.tune ? midiOfN(P(I.tune)) : Math.round(instRangeMidi().reduce((a, b) => a + b) / 2);
+  playMidi(m, { timbre: I.timbre, dur: 1 }); inPiano.flash(m);
+}
+function rangeStaff(n, label) {
+  // Escribe el extremo en la clave del instrumento que pida menos líneas adicionales
+  const I = curInst();
+  let best = null;
+  I.notations.forEach(nt => {
+    const w = T.toWritten(n, T.TRANSPOSITIONS[nt.tr]), p = w.d - CLEFS[nt.clef].bottom, cost = Math.max(0, -p, p - 8);
+    if (!best || cost < best.cost) best = { nt, w, cost };
+  });
+  const svg = staffSVG({ clef: best.nt.clef, width: 200, notes: [{ d: best.w.d, alt: best.w.alt, showAcc: best.w.alt !== 0, cls: 'accent', x: 118 }],
+    aria: `${label}: escrita ${noteName(best.w.d, best.w.alt)}, suena ${noteName(n.d, n.alt)}` }).svg;
+  return `<figure class="rng"><figcaption class="eyebrow">${label}</figcaption>${svg}<p>Escrita <b>${noteHTML(best.w.d, best.w.alt)}</b> · suena <b>${noteHTML(n.d, n.alt)}</b><br><span class="mono">${fmtHz(freqOf(midiOfN(n)))}</span></p></figure>`;
+}
+function renderInstDetail() {
+  const I = curInst(), nt = curNotation(), tr = curTr();
+  const [lo, hi] = I.range.map(P);
+  const wLo = T.toWritten(lo, tr), wHi = T.toWritten(hi, tr);
+  const tune = I.tune ? P(I.tune) : null;
+  const tuneW = tune ? T.toWritten(tune, tr) : null;
+  $('#in-family').textContent = I.family;
+  $('#in-name').textContent = I.name;
+  $('#in-tr').textContent = tr.text;
+  $('#in-facts').innerHTML = `
+    <dt>Se escribe en</dt><dd>${I.notations.map(clefLabel).join('; ')}</dd>
+    <dt>Afinación</dt><dd>${transposes(tr) ? `en ${tr.key}` : 'en Do (no transpositor)'}</dd>
+    <dt>Rango real</dt><dd>${noteHTML(lo.d, lo.alt)} – ${noteHTML(hi.d, hi.alt)} <span class="mono muted">(${fmtHz(freqOf(midiOfN(lo)))} – ${fmtHz(freqOf(midiOfN(hi)))})</span></dd>
+    ${transposes(tr) ? `<dt>Rango escrito</dt><dd>${noteHTML(wLo.d, wLo.alt)} – ${noteHTML(wHi.d, wHi.alt)}</dd>` : ''}
+    ${tune ? `<dt>Nota de afinación</dt><dd>${noteHTML(tune.d, tune.alt)} de concierto${transposes(tr) ? ` = ${noteHTML(tuneW.d, tuneW.alt)} escrito` : ''}</dd>` : ''}
+    ${I.strings ? `<dt>Cuerdas al aire</dt><dd>${I.strings.map(s => { const n = P(s); return noteHTML(n.d, n.alt); }).join(' · ')}</dd>` : ''}`;
+  $('#in-note').textContent = I.note || '';
+  $('#in-note').hidden = !I.note;
+  const wrap = $('#in-nota-wrap');
+  wrap.hidden = I.notations.length < 2;
+  $('#in-nota').innerHTML = I.notations.map((n, i) => `<button type="button" role="radio" data-v="${i}" aria-checked="${i === ins.nota}">${CLEFS[n.clef].short} ${CLEFS[n.clef].where}${n.tr !== 'C' ? ' · ' + T.TRANSPOSITIONS[n.tr].key : ''}</button>`).join('');
+  segInit($('#in-nota'), String(ins.nota), v => { ins.nota = Number(v); ins.phrase = []; ins.sel = null; renderInstrument(false); });
+  $('#in-ranges').innerHTML = rangeStaff(lo, 'Nota más grave') + rangeStaff(hi, 'Nota más aguda');
+  $('#in-tune').innerHTML = ICON_PLAY + (I.strings ? 'Cuerdas al aire' : I.tune ? 'Nota de afinación' : 'Escuchar el instrumento');
+}
+function renderInstKeyText() {
+  const I = curInst(), tr = curTr(), wf = writtenKey();
+  $('#in-keytext').innerHTML = transposes(tr) && (tr.steps % 7 || tr.semis % 12)
+    ? `${keyName(ins.concert, false)} de concierto se escribe en <b>${keyName(wf, false)}</b> (${sigText(wf)}) para ${lowerFirst(I.name)}.`
+    : `Se escribe en la misma tonalidad: <b>${keyName(wf, false)}</b> (${sigText(wf)}).`;
+}
+function renderInstStaff() {
+  const nt = curNotation(), c = CLEFS[nt.clef], wf = writtenKey(), ka = sigAlts(wf);
+  const visible = ins.phrase.map((n, i) => ({ ...n, i })).filter(n => { const p = n.d - c.bottom; return p >= P_MIN - 2 && p <= P_MAX + 2; });
+  const tmp = staffSVG({ clef: nt.clef, fifths: wf, width: IN_W, fixed: true, notes: [] });
+  const sw = (IN_W - tmp.noteStart - tmp.accRoom - 2 * S) / IN_MAX;
+  const notes = visible.map(n => ({
+    d: n.d, alt: n.alt, showAcc: n.alt !== ka[mod(n.d, 7)],
+    cls: n.i === ins.playing ? 'playing' : !inRange(midiOfN(soundingOf(n))) ? 'bad' : (n.i === ins.sel ? 'accent' : ''),
+  }));
+  if (ins.cursor != null && notes.length < IN_MAX) {
+    const d = c.bottom + ins.cursor, alt = ka[mod(d, 7)];
+    notes.push({ d, alt, showAcc: false, cls: 'ghost' });
+  }
+  const r = staffSVG({ clef: nt.clef, fifths: wf, width: IN_W, fixed: true, notes, slotW: sw,
+    aria: `Parte escrita para ${curInst().name}: ${visible.map(n => noteName(n.d, n.alt)).join(', ') || 'sin notas'}` });
+  $('#in-staff').innerHTML = r.svg;
+  ins._geom = r;
+}
+function renderInstCursor() {
+  const el = $('#in-cursor'), c = CLEFS[curNotation().clef];
+  if (ins.cursor == null) { el.textContent = 'Escribe en la clave del instrumento; abajo ves cómo suena.'; return; }
+  const d = c.bottom + ins.cursor, w = { d, alt: sigAlts(writtenKey())[mod(d, 7)] }, s = soundingOf(w);
+  el.innerHTML = `Escrita <b>${noteHTML(w.d, w.alt)}</b> (${posDesc(ins.cursor)}) · suena <b>${noteHTML(s.d, s.alt)}</b>${inRange(midiOfN(s)) ? '' : ' · <span class="warn">fuera del rango</span>'}`;
+}
+function renderInstInfo() {
+  const el = $('#in-info'), I = curInst();
+  const w = ins.phrase[ins.sel != null ? ins.sel : ins.phrase.length - 1];
+  if (!w) {
+    el.innerHTML = `<p class="eyebrow">${I.name}</p><p class="big">—</p><p class="sub">Escribe una nota o toca el piano para ver lo escrito y lo que suena.</p>`;
+    return;
+  }
+  const s = soundingOf(w), m = midiOfN(s), ok = inRange(m), tr = curTr();
+  el.innerHTML = `
+    <p class="eyebrow">Escrita para ${lowerFirst(I.name)}</p>
+    <p class="big">${noteHTML(w.d, w.alt)}</p>
+    <p class="sub">${transposes(tr) ? `Suena <b>${noteHTML(s.d, s.alt)}</b> de concierto` : 'Suena tal como está escrita'}</p>
+    <dl class="facts">
+      <dt>Frecuencia</dt><dd class="mono">${fmtHz(freqOf(m))}</dd>
+      <dt>En el piano</dt><dd>${noteName(s.d, s.alt)} <span class="mono muted">· MIDI ${m}</span></dd>
+      <dt>Posición</dt><dd>${posDesc(w.d - CLEFS[curNotation().clef].bottom)}</dd>
+    </dl>
+    ${ok ? '' : `<p class="notice">${I.name} no llega a esta nota: su rango real es ${I.range.map(x => { const n = P(x); return noteName(n.d, n.alt); }).join(' – ')}.</p>`}`;
+}
+function renderInstrument(center) {
+  renderInstDetail(); renderInstKeyText(); renderInstStaff(); renderInstCursor(); renderInstInfo();
+  $('#in-title').textContent = `Escribe para ${lowerFirst(curInst().name)}`;
+  if (inPiano) { const [lo, hi] = instRangeMidi(); inPiano.setRange(lo, hi); if (center) inPiano.centerRange(lo, hi); }
+}
+function instAdd(w, play = true) {
+  ins.phrase.push(w); if (ins.phrase.length > IN_MAX) ins.phrase.shift(); ins.sel = null;
+  const s = soundingOf(w), m = midiOfN(s);
+  if (play) {
+    if (inRange(m)) { playMidi(m, { timbre: curInst().timbre, dur: Math.max(.6, beat()) }); inPiano.flash(m); inPiano.center(m); }
+    else inPiano.flash(m, 'wrong', 600);
+  }
+  renderInstStaff(); renderInstInfo();
+  announce(`Escrita ${noteName(w.d, w.alt)}, suena ${noteName(s.d, s.alt)}${inRange(m) ? '' : ', fuera del rango'}`);
+}
+function instPFromEvent(e) {
+  const svg = $('#in-staff svg'); if (!svg) return null;
+  const r = svg.getBoundingClientRect(), g = ins._geom;
+  const y = g.vTop + (e.clientY - r.top) * g.vH / r.height;
+  return Math.max(P_MIN, Math.min(P_MAX, Math.round(TOP_P - (y - PAD) / H)));
+}
+function instPlayPhrase(btn, label) {
+  if (btn.dataset.playing) { stopAll(); ins.playing = -1; setPlayBtn(btn, false, label); renderInstStaff(); return; }
+  const list = ins.phrase.map((w, i) => ({ i, m: midiOfN(soundingOf(w)) })).filter(x => inRange(x.m));
+  if (!list.length) return;
+  setPlayBtn(btn, true);
+  playSeq(list.map((x, k) => ({ midis: [x.m], at: k * beat(), dur: beat() * .95, timbre: curInst().timbre })),
+    k => { ins.playing = list[k].i; inPiano.flash(list[k].m); renderInstStaff(); },
+    () => { ins.playing = -1; setPlayBtn(btn, false, label); renderInstStaff(); });
+}
+function instScale() {
+  // Escala mayor escrita en la tonalidad del instrumento, en una octava que el instrumento alcance
+  const nt = curNotation(), c = CLEFS[nt.clef], wf = writtenKey(), t = keyTonic(wf, false);
+  const fits = d0 => { const m0 = midiOf(d0, t.alt); return PAT.major.every(st => inRange(m0 + st + curTr().semis)); };
+  let best = null, bestP = 0;
+  for (let p = -6; p <= 7; p++) {
+    const d0 = c.bottom + p;
+    if (mod(d0, 7) !== t.L || !fits(d0)) continue;
+    if (best == null || Math.abs(p - 1) < Math.abs(bestP - 1)) { best = d0; bestP = p; }
+  }
+  if (best == null) return null;
+  const m0 = midiOf(best, t.alt);
+  return PAT.major.map((st, i) => { const d = best + i; return { d, alt: m0 + st - midiOf(d, 0) }; });
+}
+function initInstruments() {
+  renderInstPicker();
+  const sel = $('#in-concert');
+  const fill = () => {
+    sel.innerHTML = '';
+    for (let f = -7; f <= 7; f++) sel.add(new Option(`${keyName(f, false)} · ${sigText(f)}`, f));
+    sel.value = ins.concert;
+  };
+  fill(); initInstruments.fill = fill;
+  sel.addEventListener('change', () => { ins.concert = Number(sel.value); ins.phrase = []; renderInstrument(false); });
+
+  const st = $('#in-staff');
+  st.addEventListener('pointermove', e => { const p = instPFromEvent(e); if (p !== ins.cursor) { ins.cursor = p; renderInstStaff(); renderInstCursor(); } });
+  st.addEventListener('pointerleave', () => { if (document.activeElement !== st) { ins.cursor = null; renderInstStaff(); renderInstCursor(); } });
+  st.addEventListener('click', e => {
+    const p = instPFromEvent(e); if (p == null) return;
+    const d = CLEFS[curNotation().clef].bottom + p; ins.cursor = p;
+    instAdd({ d, alt: sigAlts(writtenKey())[mod(d, 7)] }); renderInstCursor();
+  });
+  st.addEventListener('focus', () => { if (ins.cursor == null) { ins.cursor = 4; renderInstStaff(); renderInstCursor(); } });
+  st.addEventListener('blur', () => { ins.cursor = null; renderInstStaff(); renderInstCursor(); });
+  st.addEventListener('keydown', e => {
+    const c = CLEFS[curNotation().clef];
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      ins.cursor = Math.max(P_MIN, Math.min(P_MAX, (ins.cursor ?? 4) + (e.key === 'ArrowUp' ? 1 : -1)));
+      renderInstStaff(); renderInstCursor();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); const d = c.bottom + (ins.cursor ?? 4); instAdd({ d, alt: sigAlts(writtenKey())[mod(d, 7)] });
+    } else if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault(); ins.phrase.pop(); renderInstStaff(); renderInstInfo();
+    }
+  });
+
+  const playBtn = $('#in-play');
+  setPlayBtn(playBtn, false, 'Escuchar la frase');
+  playBtn.addEventListener('click', () => instPlayPhrase(playBtn, 'Escuchar la frase'));
+  $('#in-scale').addEventListener('click', () => {
+    const sc = instScale();
+    if (!sc) { announce('La escala no cabe en el rango del instrumento'); return; }
+    ins.phrase = sc; ins.sel = null; renderInstStaff(); renderInstInfo();
+    if (playBtn.dataset.playing) setPlayBtn(playBtn, false, 'Escuchar la frase');
+    instPlayPhrase(playBtn, 'Escuchar la frase');
+  });
+  $('#in-tune').addEventListener('click', () => {
+    const I = curInst(), tr = curTr();
+    const notes = I.strings ? I.strings.map(P) : I.tune ? [P(I.tune)] : [];
+    if (!notes.length) { playSampleNote(); return; }
+    ins.phrase = notes.map(n => T.toWritten(n, tr)); ins.sel = null; renderInstStaff(); renderInstInfo();
+    playSeq(notes.map((n, k) => ({ midis: [midiOfN(n)], at: k * beat() * 1.5, dur: beat() * 1.4, timbre: I.timbre })),
+      k => { ins.playing = k; inPiano.flash(midiOfN(notes[k])); renderInstStaff(); },
+      () => { ins.playing = -1; renderInstStaff(); });
+  });
+  $('#in-clear').addEventListener('click', () => { ins.phrase = []; ins.sel = null; renderInstStaff(); renderInstInfo(); });
+
+  inPiano = createPiano($('#in-piano'), m => {
+    const s = spell(m, ins.concert), w = T.toWritten(s, curTr());
+    instAdd(w);
+  });
+  renderInstrument(false);
+}
+
+/* ================= AFINADOR ================= */
+const tun = { stream: null, analyser: null, buf: null, raf: 0, last: 0, hist: [], shown: null, lostAt: 0, spoken: '', spokenAt: 0, drone: false };
+function tunerTargetText(midi) {
+  const tr = curTr();
+  const s = spell(midi, 0);
+  if (!transposes(tr) || !(tr.steps % 7 || tr.semis % 12)) return { concert: s, written: null };
+  const w = spell(midi - tr.semis, T.writtenFifths(0, tr));
+  return { concert: s, written: w };
+}
+function renderGauge(cents) {
+  const g = $('#t-needle');
+  const c = cents == null ? 0 : Math.max(-50, Math.min(50, cents));
+  g.setAttribute('transform', `rotate(${c * 1.6} 160 168)`);
+  $('#t-gauge').classList.toggle('idle', cents == null);
+}
+function renderTuner() {
+  const I = curInst();
+  $('#t-inst-note').textContent = transposes(curTr()) && (curTr().steps % 7 || curTr().semis % 12) ? `${I.name}: además de la nota real, verás la nota escrita para tu instrumento.` : `${I.name}: no transpone, la nota real y la escrita coinciden.`;
+  const targets = I.strings ? I.strings : I.tune ? [I.tune] : ['A4'];
+  $('#t-targets').innerHTML = targets.map(s => { const n = P(s); return `<button type="button" class="chip" data-m="${midiOfN(n)}" aria-pressed="false"><span>${noteHTML(n.d, n.alt)}</span></button>`; }).join('');
+  $('#t-targets-label').textContent = I.strings ? 'Cuerdas al aire' : 'Nota de afinación';
+  $$('#t-targets .chip').forEach(b => b.addEventListener('click', () => droneToggle(Number(b.dataset.m), b)));
+  $('#t-a4').textContent = `${state.a4} Hz`;
+}
+function droneToggle(m, btn) {
+  const was = tun.drone === m;
+  stopAll(); tun.drone = false;
+  $$('#t-targets .chip').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  if (was) return;
+  tun.drone = m; btn.setAttribute('aria-pressed', 'true');
+  playMidi(m, { timbre: 'pure', dur: 20, vel: .6 });
+  seqTimers.push(setTimeout(() => { tun.drone = false; btn.setAttribute('aria-pressed', 'false'); }, 20000));
+}
+async function tunerStart() {
+  const status = $('#t-status');
+  if (!navigator.mediaDevices?.getUserMedia) { status.textContent = 'Este navegador no permite usar el micrófono aquí. Abre la app desde https://cljuarez97.github.io/atril/ en Chrome, Edge, Firefox o Safari.'; return; }
+  try {
+    audio();
+    tun.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (err) {
+    status.textContent = err && err.name === 'NotAllowedError'
+      ? 'El navegador no dio permiso para usar el micrófono. Permítelo en el ícono junto a la dirección y vuelve a intentarlo.'
+      : 'No se encontró un micrófono disponible.';
+    return;
+  }
+  const src = ctx.createMediaStreamSource(tun.stream);
+  tun.analyser = ctx.createAnalyser(); tun.analyser.fftSize = 4096;
+  src.connect(tun.analyser);
+  tun.buf = new Float32Array(tun.analyser.fftSize);
+  tun.hist = []; tun.shown = null;
+  $('#t-mic').innerHTML = ICON_STOP + 'Detener micrófono';
+  $('#t-mic').setAttribute('aria-pressed', 'true');
+  status.textContent = 'Escuchando… toca o canta una nota larga.';
+  tunerLoop();
+}
+function tunerStop() {
+  cancelAnimationFrame(tun.raf);
+  if (tun.stream) tun.stream.getTracks().forEach(t => t.stop());
+  tun.stream = null; tun.analyser = null;
+  const b = $('#t-mic'); if (!b) return;
+  b.innerHTML = ICON_MIC + 'Activar micrófono'; b.setAttribute('aria-pressed', 'false');
+  showReading(null);
+  $('#t-status').textContent = 'El afinador usa el micrófono solo en tu dispositivo: no se graba ni se envía nada.';
+}
+function tunerLoop() {
+  tun.raf = requestAnimationFrame(tunerLoop);
+  const now = performance.now();
+  if (now - tun.last < 60) return;
+  tun.last = now;
+  tun.analyser.getFloatTimeDomainData(tun.buf);
+  const r = T.detectPitch(tun.buf, ctx.sampleRate, { minRms: 0.008 });
+  if (r && r.clarity > .85) {
+    const prev = tun.hist[tun.hist.length - 1];
+    if (prev && Math.abs(1200 * Math.log2(r.freq / prev)) > 60) tun.hist = []; // cambio de nota: no mezclar
+    tun.hist.push(r.freq); if (tun.hist.length > 5) tun.hist.shift();
+    const f = [...tun.hist].sort((a, b) => a - b)[Math.floor(tun.hist.length / 2)];
+    tun.lostAt = now;
+    showReading(f);
+  } else if (now - tun.lostAt > 700) showReading(null);
+}
+function showReading(f) {
+  const noteEl = $('#t-note'), wEl = $('#t-written'), cEl = $('#t-cents'), hzEl = $('#t-hz'), stEl = $('#t-state');
+  if (f == null) {
+    noteEl.textContent = '—'; wEl.textContent = ''; cEl.textContent = ''; hzEl.textContent = ''; stEl.textContent = ''; stEl.className = 't-state';
+    renderGauge(null); return;
+  }
+  const { midi, cents } = T.freqToNote(f, state.a4);
+  const { concert, written } = tunerTargetText(midi);
+  noteEl.innerHTML = noteHTML(concert.d, concert.alt);
+  wEl.innerHTML = written ? `Escrita para ${lowerFirst(curInst().name)}: <b>${noteHTML(written.d, written.alt)}</b>` : '';
+  const c = Math.round(cents);
+  cEl.textContent = `${c > 0 ? '+' : c < 0 ? '−' : '±'}${Math.abs(c)} cents`;
+  hzEl.textContent = `${fmtHz(f)} · objetivo ${fmtHz(freqOf(midi))}`;
+  const inTune = Math.abs(cents) <= 5;
+  const word = inTune ? 'Afinado' : cents < 0 ? (cents < -20 ? 'Bajo: sube la afinación' : 'Un poco bajo') : (cents > 20 ? 'Alto: baja la afinación' : 'Un poco alto');
+  stEl.textContent = word;
+  stEl.className = 't-state ' + (inTune ? 'ok' : Math.abs(cents) > 20 ? 'far' : 'near');
+  renderGauge(cents);
+  const now = performance.now(), key = noteName(concert.d, concert.alt) + word;
+  if (key !== tun.spoken && now - tun.spokenAt > 1500) { tun.spoken = key; tun.spokenAt = now; announce(`${noteName(concert.d, concert.alt)}, ${word}`); }
+}
+function initTuner() {
+  const sel = $('#t-inst');
+  sel.innerHTML = T.FAMILIES.map(f => `<optgroup label="${f}">${T.INSTRUMENTS.filter(i => i.family === f).map(i => `<option value="${i.id}">${i.name}</option>`).join('')}</optgroup>`).join('');
+  sel.value = ins.id;
+  sel.addEventListener('change', () => selectInstrument(sel.value));
+  $('#t-mic').addEventListener('click', () => tun.stream ? tunerStop() : tunerStart());
+  // Escala del medidor: −50 a +50 cents
+  const ticks = [];
+  for (let c = -50; c <= 50; c += 10) {
+    const a = (c * 1.6 - 90) * Math.PI / 180, r0 = c % 50 === 0 ? 118 : 124, r1 = 134;
+    ticks.push(`<line x1="${r2(160 + r0 * Math.cos(a))}" y1="${r2(168 + r0 * Math.sin(a))}" x2="${r2(160 + r1 * Math.cos(a))}" y2="${r2(168 + r1 * Math.sin(a))}"/>`);
+  }
+  const arc = (c0, c1, r) => { const a0 = (c0 * 1.6 - 90) * Math.PI / 180, a1 = (c1 * 1.6 - 90) * Math.PI / 180; return `M${r2(160 + r * Math.cos(a0))} ${r2(168 + r * Math.sin(a0))}A${r} ${r} 0 0 1 ${r2(160 + r * Math.cos(a1))} ${r2(168 + r * Math.sin(a1))}`; };
+  $('#t-gauge').innerHTML = `
+    <path class="g-track" d="${arc(-50, 50, 140)}"/>
+    <path class="g-ok" d="${arc(-5, 5, 140)}"/>
+    <g class="g-ticks">${ticks.join('')}</g>
+    <text class="g-lbl" x="${r2(160 + 104 * Math.cos((-80 - 90) * Math.PI / 180))}" y="${r2(168 + 104 * Math.sin((-80 - 90) * Math.PI / 180) + 4)}" text-anchor="middle">−50</text>
+        <text class="g-lbl" x="${r2(160 + 104 * Math.cos((80 - 90) * Math.PI / 180))}" y="${r2(168 + 104 * Math.sin((80 - 90) * Math.PI / 180) + 4)}" text-anchor="middle">+50</text>
+    <g id="t-needle"><line class="g-needle" x1="160" y1="168" x2="160" y2="40"/><circle class="g-hub" cx="160" cy="168" r="7"/></g>`;
+  tunerStop();
+  renderTuner();
+}
+
 /* ================= Navegación y preferencias ================= */
-const VIEWS = ['explorar', 'tonalidades', 'lectura', 'intervalos'];
+const VIEWS = ['explorar', 'tonalidades', 'lectura', 'intervalos', 'instrumentos', 'afinador'];
 function route() {
   const h = location.hash.slice(1);
   const v = VIEWS.includes(h) ? h : 'explorar';
   state.view = v; stopAll();
   $$('.panel').forEach(p => p.hidden = p.dataset.view !== v);
   $$('.tab').forEach(a => { if (a.getAttribute('href') === '#' + v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  $('#clefbar').hidden = v === 'lectura';
+  $('#clefbar').hidden = ['lectura', 'instrumentos', 'afinador'].includes(v);
+  if (v !== 'afinador') tunerStop();
+  if (v === 'instrumentos') requestAnimationFrame(() => { const [lo, hi] = instRangeMidi(); inPiano.centerRange(lo, hi); });
   if (v === 'explorar') { const [lo, hi] = clefMidiRange(state.clef); requestAnimationFrame(() => exPiano.centerRange(lo, hi)); }
   if (v === 'lectura') requestAnimationFrame(() => qPiano.centerRange(48, 84));
 }
@@ -803,12 +1294,12 @@ function rerenderNames() {
   exPiano.relabel(); qPiano.relabel();
   $$('#q-answers .ans .nm').forEach((s, L) => s.textContent = NAMES[state.naming][L]);
   renderOrders(); renderCircle(); renderKey(); renderExplorer(false); renderInterval();
-  if (quiz.locked) { /* mantiene feedback */ }
+  inPiano.relabel(); initInstruments.fill(); renderInstrument(false); renderTuner();
 }
 function initPrefs() {
   segInit($('#naming'), state.naming, v => { state.naming = v; store.set('naming', v); rerenderNames(); });
   const t = $('#tuning'); t.value = String(state.a4);
-  t.addEventListener('change', () => { state.a4 = Number(t.value); store.set('a4', state.a4); renderExplorer(false); renderKey(); playMidi(69, { dur: 1.4 }); announce(`La4 = ${state.a4} Hz`); });
+  t.addEventListener('change', () => { state.a4 = Number(t.value); store.set('a4', state.a4); renderExplorer(false); renderKey(); renderInstrument(false); renderTuner(); playMidi(69, { dur: 1.4 }); announce(`La4 = ${state.a4} Hz`); });
   const v = $('#volume'); v.value = state.volume;
   v.addEventListener('input', () => { state.volume = Number(v.value); store.set('volume', state.volume); if (master) master.gain.setTargetAtTime(state.volume, ctx.currentTime, .02); });
 }
@@ -830,7 +1321,7 @@ async function boot() {
   brandMark();
   initPrefs();
   renderClefBar();
-  initExplorer(); initKeys(); initQuiz(); initIntervals();
+  initExplorer(); initKeys(); initQuiz(); initIntervals(); initTempo(); initInstruments(); initTuner();
   renderOrders(); renderCircle(); renderKey(); renderExplorer(true);
   window.addEventListener('hashchange', route);
   route();

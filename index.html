@@ -49,11 +49,31 @@
         <label class="field" for="volume"><span>Volumen</span><input type="range" id="volume" min="0" max="1" step="0.05"></label>
       </div>
     </div>
+    <div class="wrap tempobar" role="group" aria-labelledby="lbl-tempo">
+      <span class="eyebrow" id="lbl-tempo">Tempo</span>
+      <div class="tempo-ctl">
+        <button type="button" class="btn icon-btn" id="tempo-down" aria-label="Más despacio">−</button>
+        <input type="range" id="tempo" step="1" aria-label="Tempo en pulsos por minuto">
+        <button type="button" class="btn icon-btn" id="tempo-up" aria-label="Más rápido">+</button>
+        <label class="bpm"><span class="sr">Pulsos por minuto</span><input type="number" id="tempo-num" inputmode="numeric"><span aria-hidden="true">BPM</span></label>
+        <span class="tempo-name" id="tempo-name" aria-live="polite"></span>
+      </div>
+      <div class="tempo-ctl">
+        <label class="field inline" for="meter"><span>Compás</span>
+          <select id="meter"><option value="2">2/4</option><option value="3">3/4</option><option value="4">4/4</option><option value="6">6/8</option></select>
+        </label>
+        <button type="button" class="btn" id="tap">Marcar tempo</button>
+        <button type="button" class="btn" id="metro" aria-pressed="false"></button>
+        <div class="beats" id="beats" aria-hidden="true"></div>
+      </div>
+    </div>
     <nav class="wrap tabs" aria-label="Secciones">
       <a class="tab" href="#explorar">Explorar</a>
       <a class="tab" href="#tonalidades">Tonalidades</a>
       <a class="tab" href="#lectura">Lectura</a>
       <a class="tab" href="#intervalos">Intervalos</a>
+      <a class="tab" href="#instrumentos">Instrumentos</a>
+      <a class="tab" href="#afinador">Afinador</a>
     </nav>
   </header>
 
@@ -252,6 +272,83 @@
           <label class="check"><input type="checkbox" id="i-ear"> Solo de oído (ocultar las notas)</label>
           <p class="hint" style="margin-top:12px">Básico: 2ª mayor, 3ª menor y mayor, 4ª y 5ª justas, 8ª. «Todos» añade los doce intervalos y notas alteradas.</p>
           <div class="uses" id="i-help"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- INSTRUMENTOS -->
+    <section class="panel" id="v-instrumentos" data-view="instrumentos" aria-label="Instrumentos" hidden>
+      <div class="grid-inst">
+        <div class="card">
+          <div class="card-head"><h2>Instrumentos</h2></div>
+          <p class="hint" style="margin-bottom:12px">Cada uno con su clave, su rango y, si es transpositor, la diferencia entre lo que lee el músico y lo que suena.</p>
+          <div id="in-pick" class="fams"></div>
+        </div>
+        <div class="card">
+          <p class="eyebrow" id="in-family"></p>
+          <h2 class="inst-name" id="in-name"></h2>
+          <p class="inst-tr" id="in-tr"></p>
+          <div class="field" id="in-nota-wrap" style="margin-top:12px"><span id="lbl-nota">Notación</span>
+            <div class="seg" id="in-nota" role="radiogroup" aria-labelledby="lbl-nota"></div>
+          </div>
+          <dl class="facts" id="in-facts"></dl>
+          <p class="uses" id="in-note"></p>
+          <div class="ranges" id="in-ranges"></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2 id="in-title">Escribe para el instrumento</h2></div>
+          <div class="toolbar" style="margin-top:0;margin-bottom:12px">
+            <label class="field" for="in-concert"><span>Tonalidad de concierto</span><select id="in-concert"></select></label>
+            <p class="hint" id="in-keytext"></p>
+          </div>
+          <div id="in-staff" class="staff-wrap interactive" tabindex="0" role="application" aria-label="Pentagrama del instrumento. Flechas arriba y abajo para elegir la altura, Intro para escribir."></div>
+          <p id="in-cursor" class="cursor-hint" aria-live="polite"></p>
+          <div class="toolbar">
+            <div class="btns">
+              <button type="button" class="btn primary" id="in-play"></button>
+              <button type="button" class="btn" id="in-scale">Escala de la tonalidad</button>
+              <button type="button" class="btn" id="in-tune"></button>
+              <button type="button" class="btn ghost" id="in-clear">Borrar</button>
+            </div>
+          </div>
+        </div>
+        <aside class="card info" id="in-info" aria-live="polite"></aside>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Lo que suena</h2><p class="hint">Piano en altura real. Lo sombreado es el rango del instrumento; al tocar una tecla verás cómo se escribe para él.</p></div>
+        <div class="piano-scroll" id="in-piano"></div>
+      </div>
+    </section>
+
+    <!-- AFINADOR -->
+    <section class="panel" id="v-afinador" data-view="afinador" aria-label="Afinador" hidden>
+      <div class="grid-2">
+        <div class="card tuner">
+          <div class="card-head"><h2>Afinador</h2><p class="hint">Toca o canta una nota larga cerca del micrófono.</p></div>
+          <div class="tuner-face">
+            <svg viewBox="0 0 320 180" class="gauge" id="t-gauge" aria-hidden="true"></svg>
+            <p class="t-note" id="t-note">—</p>
+            <p class="t-state" id="t-state" aria-hidden="true"></p>
+            <p class="t-cents mono" id="t-cents"></p>
+            <p class="t-hz mono" id="t-hz"></p>
+            <p class="t-written" id="t-written"></p>
+          </div>
+          <div class="btns tuner-btns">
+            <button type="button" class="btn primary" id="t-mic" aria-pressed="false"></button>
+          </div>
+          <p class="hint t-status" id="t-status"></p>
+        </div>
+        <aside class="card settings">
+          <h3>Tu instrumento</h3>
+          <label class="field" for="t-inst"><span>Instrumento</span><select id="t-inst"></select></label>
+          <p class="hint" id="t-inst-note" style="margin-top:8px"></p>
+          <fieldset style="margin-top:16px"><legend id="t-targets-label">Nota de afinación</legend>
+            <div class="chips" id="t-targets"></div>
+            <p class="hint" style="margin-top:8px">Toca una nota para oírla como referencia; tócala otra vez para pararla.</p>
+          </fieldset>
+          <div class="uses"><b>Diapasón: La4 = <span id="t-a4"></span>.</b> Cámbialo arriba si tu orquesta o banda afina a otra frecuencia. Verde es ±5 cents: un cent es la centésima parte de un semitono.</div>
         </aside>
       </div>
     </section>

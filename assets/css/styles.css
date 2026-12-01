@@ -30,6 +30,7 @@
   color-scheme:dark}
 
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{background:var(--paper);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5}
 button,select,input{font:inherit;color:inherit}
 h1,h2,h3{font-family:var(--f-display);line-height:1.1;margin:0;text-wrap:balance;letter-spacing:-.01em}
@@ -238,3 +239,59 @@ legend{font-size:.72rem;text-transform:uppercase;letter-spacing:.12em;font-weigh
   :root{--wk:28px;--bk:18px}
 }
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+
+/* Tempo */
+.tempobar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding-block:4px 10px}
+.tempo-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.icon-btn{min-width:40px;padding:6px 10px;font-size:1.1rem}
+#tempo{width:160px}
+.bpm{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;font-weight:700;color:var(--muted)}
+.bpm input{width:4.2em;min-height:38px;border:1px solid var(--line);border-radius:10px;padding:4px 8px;background:var(--surface);color:var(--ink);font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.tempo-name{font-family:var(--f-display);font-weight:800;font-style:italic;min-width:7.5em}
+.field.inline{flex-direction:row;align-items:center;gap:8px}
+.beats{display:flex;gap:6px}
+.beats i{width:12px;height:12px;border-radius:50%;background:var(--surface-2);border:1px solid var(--line)}
+.beats i:first-child{border-color:var(--brass)}
+.beats i.on{background:var(--accent);border-color:var(--accent)}
+.beats i:first-child.on{background:var(--brass);border-color:var(--brass)}
+#metro[aria-pressed="true"]{background:var(--brass-soft);border-color:var(--brass)}
+
+/* Instrumentos */
+.grid-inst{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px;align-items:start}
+@media (max-width:900px){.grid-inst{grid-template-columns:minmax(0,1fr)}}
+.fams{display:grid;gap:14px}
+.fam h3{margin-bottom:6px}
+.chip.inst{min-height:36px}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.inst-name{font-size:clamp(1.7rem,3.6vw,2.3rem);font-weight:800;letter-spacing:-.03em;margin:4px 0 6px}
+.inst-tr{font-weight:700}
+.muted{color:var(--muted);font-weight:400}
+.ranges{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px}
+.rng{margin:0;border:1px solid var(--line);border-radius:12px;padding:8px 10px 10px;color:var(--ink)}
+.rng svg{display:block;width:100%;height:auto}
+.rng p{font-size:.86rem;margin-top:4px}
+.warn{color:var(--bad);font-weight:700}
+
+/* Afinador */
+.tuner-face{display:grid;justify-items:center;text-align:center;gap:2px;padding-block:6px 10px}
+.gauge{width:100%;max-width:420px;height:auto}
+.g-track{fill:none;stroke:var(--surface-2);stroke-width:16;stroke-linecap:round}
+.g-ok{fill:none;stroke:var(--ok);stroke-width:16}
+.g-ticks line{stroke:var(--muted);stroke-width:1.5}
+.g-lbl{fill:var(--muted);font-size:11px;font-family:var(--f-mono)}
+.g-needle{stroke:var(--ink);stroke-width:3;stroke-linecap:round}
+.g-hub{fill:var(--ink)}
+#t-needle{transition:transform .12s linear}
+.gauge.idle #t-needle{opacity:.25}
+.t-note{font-family:var(--f-display);font-size:clamp(3rem,9vw,4.6rem);font-weight:800;letter-spacing:-.04em;line-height:1;margin-top:4px}
+.t-state{min-height:1.5em;font-weight:800;font-size:1.1rem}
+.t-state.ok{color:var(--ok)}
+.t-state.near{color:var(--brass)}
+.t-state.far{color:var(--bad)}
+.t-cents{font-size:1.05rem;min-height:1.4em}
+.t-hz{color:var(--muted);font-size:.85rem;min-height:1.3em}
+.t-written{min-height:1.4em}
+.tuner-btns{justify-content:center}
+.t-status{text-align:center;margin:10px auto 0}
+.chip[aria-pressed="true"] .musi{color:inherit}
+@media (prefers-reduced-motion: reduce){#t-needle{transition:none}}
