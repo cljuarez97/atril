@@ -1,0 +1,8 @@
+{
+  "name": "atril",
+  "private": true,
+  "description": "Lectura musical en las siete claves",
+  "scripts": {
+    "test": "node --test"
+  }
+}
